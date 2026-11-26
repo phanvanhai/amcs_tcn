@@ -59,8 +59,15 @@ class Trainer:
 
         self.noise_std = config.get('noise_std', 0.02)
 
-        self.best_acc = 0.0
+        self.best_acc = -1.0  # epoch đầu luôn được lưu
         self.best_epoch = 0
+        # val acc hoà mức tốt nhất: 'latest' (>=, code gốc) lấy epoch muộn hơn; 'earliest' (>, protocol
+        # SSHAR v5) giữ epoch sớm nhất
+        self.checkpoint_tie = config.get('checkpoint_tie', 'latest')
+        if self.checkpoint_tie not in ('latest', 'earliest'):
+            raise ValueError(f"checkpoint_tie must be 'latest' or 'earliest', got {self.checkpoint_tie!r}")
+        # các lớp hành động (vd. SSHAR v5: 0..5); có thì tính thêm accuracy_actions (thước đo chính)
+        self.action_classes = config.get('action_classes')
         self.best_val_loss = float('inf')
         self.early_stop_patience = config.get('early_stop_patience', 10)
         self.early_stop_counter = 0
@@ -176,7 +183,7 @@ class Trainer:
             self.scheduler.step()
 
             # 基于 val_acc 的保存与早停逻辑
-            is_best = val_acc >= self.best_acc
+            is_best = val_acc > self.best_acc if self.checkpoint_tie == 'earliest' else val_acc >= self.best_acc
             if is_best:
                 self.best_acc = val_acc
                 self.best_epoch = epoch + 1
@@ -253,6 +260,12 @@ class Trainer:
         acc = accuracy_score(labels, preds)
         precision, recall, f1, _ = precision_recall_fscore_support(labels, preds, average='macro', zero_division=0)
 
+        # 1a. Accuracy trên các mẫu có nhãn thật là hành động; đoán ra lớp khác (vd. 'static') tính là sai
+        acc_actions = None
+        if self.action_classes is not None:
+            mask = np.isin(labels, self.action_classes)
+            acc_actions = float((preds[mask] == labels[mask]).mean()) if mask.any() else float('nan')
+
         # 1b. 论文公式 (7)(8): Brier Score 与 RRMSE = sqrt(C * BS)
         onehot = np.eye(num_classes)[labels]
         brier = float(np.mean(np.sum((probs - onehot) ** 2, axis=1)))
@@ -271,7 +284,9 @@ class Trainer:
         # 4. 将所有指标和参数量写入测试结果文件
         test_results_text = (
             f"=== Model Performance Metrics ===\n"
-            f"Accuracy:  {acc:.4f} ({acc * 100:.2f}%)\n"
+            + (f"Accuracy (actions, primary): {acc_actions:.4f} ({acc_actions * 100:.2f}%)\n"
+               if acc_actions is not None else "")
+            + f"Accuracy:  {acc:.4f} ({acc * 100:.2f}%)\n"
             f"Precision: {precision:.4f} ({precision * 100:.2f}%)\n"
             f"Recall:    {recall:.4f} ({recall * 100:.2f}%)\n"
             f"F1-Score:  {f1:.4f} ({f1 * 100:.2f}%)\n"
@@ -300,13 +315,21 @@ class Trainer:
         _write_csv(os.path.join(log_dir, "confusion_matrix.csv"),
                    ['true\\pred'] + list(class_names),
                    [[class_names[i]] + cm[i].tolist() for i in label_ids])
+        # sample,true,pred[,subject,file],correct,p_*  (thứ tự mẫu = thứ tự của loader, không xáo trộn)
+        meta = getattr(loader.dataset, 'meta', None)
+        if meta is not None and len(meta) != len(labels):
+            raise RuntimeError(f"{len(meta)} meta rows for {len(labels)} predictions")
         _write_csv(os.path.join(log_dir, "predictions.csv"),
-                   ['index', 'true', 'pred', 'correct'] + [f'p_{c}' for c in class_names],
-                   [[i, int(labels[i]), int(preds[i]), int(labels[i] == preds[i])] + [f'{p:.6f}' for p in probs[i]]
+                   ['sample', 'true', 'pred'] + (['subject', 'file'] if meta is not None else [])
+                   + ['correct'] + [f'p_{c}' for c in class_names],
+                   [[i, int(labels[i]), int(preds[i])] + (list(meta[i]) if meta is not None else [])
+                    + [int(labels[i] == preds[i])] + [f'{p:.6f}' for p in probs[i]]
                     for i in range(len(labels))])
 
         # 5. 在终端打印结果
         print(f"\n🎯 {self.model_name} {title} Results:")
+        if acc_actions is not None:
+            print(f"   Accuracy (6 actions, primary): {acc_actions:.4f}")
         print(f"   Accuracy:  {acc:.4f}")
         print(f"   Precision: {precision:.4f}")
         print(f"   Recall:    {recall:.4f}")
@@ -322,6 +345,7 @@ class Trainer:
 
         # 返回一个包含所有指标的字典，方便 run_all.py 提取汇总
         metrics = {
+            **({"accuracy_actions": acc_actions} if acc_actions is not None else {}),
             "accuracy": float(acc),
             "precision": float(precision),
             "recall": float(recall),

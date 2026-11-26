@@ -1,21 +1,23 @@
-"""Chạy mô hình với nhiều seed, lưu chi tiết từng seed và bảng tổng hợp mean ± std.
+"""Train -> chọn checkpoint theo best val accuracy -> đánh giá checkpoint đó trên TEST (+ VAL).
 
-Mỗi seed: train trên train, chọn checkpoint theo best val accuracy (val chỉ dùng để chọn checkpoint
-và dừng sớm), rồi đo checkpoint đó trên TEST (seed_<s>/) và trên VAL (seed_<s>/val/).
-Quy ước gọi và tên run: docs/kaggle_run_convention.md.
+SSHAR_ESP (protocol docs/SSHAR_ESP_protocol_v5.md, quy ước gọi docs/kaggle_run_convention.md):
+một fold, một seed (42), tên run giống WiFormer v5, kết quả phẳng:
+results/sshar_esp_user_c<fold>_amcs_tcn[<hậu tố>]/
+    config.json, environment.json, summary.txt, summary.csv
+    best.pth, history.csv, curve.png
+    test/   metrics.json, predictions.csv (sample,true,pred,subject,file,correct,p_*),
+            test_metrics_and_size.txt, classification_report.txt, per_class_metrics.csv,
+            confusion_matrix.csv, cm.png, cm_normalized.png
+    val/    cùng các file trên, đo trên val (cùng checkpoint)
+Gộp 5 fold: summarize_folds.py.
 
-Cấu trúc thư mục kết quả:
-results/<RUN>/      (mặc định RUN = <DATASET>_<MODEL>_<user{k}|repeat>_p<PATIENCE>_seed<s...>)
-    config.json, environment.json
+Dataset có split cố định (UT-HAR): nhiều seed, mỗi seed một thư mục, kèm mean ± std:
+results/<RUN>/      (mặc định RUN = <DATASET>_<MODEL>_p<PATIENCE>_seed<s...>)
+    config.json, environment.json, summary.csv, summary.txt (+ so sánh với số liệu bài báo)
     <Model>/
-        seed_<s>/   best.pth, history.csv, curve.png, metrics.json, test_metrics_and_size.txt,
-                    classification_report.txt, per_class_metrics.csv, confusion_matrix.csv,
-                    cm.png, cm_normalized.png, predictions.csv
-        per_seed.csv          # mỗi seed một dòng (ghi lại sau mỗi seed)
-        per_class_mean_std.csv
-        summary.json
-    summary.csv               # mean ± std mỗi model
-    summary.txt               # bảng tổng hợp + so sánh với số liệu bài báo
+        seed_<s>/   best.pth, history.csv, curve.png, metrics.json, ..., predictions.csv
+                    val/  (cùng checkpoint, đo trên val)
+        per_seed.csv, per_class_mean_std.csv, summary.json
 """
 import csv
 import json
@@ -67,17 +69,43 @@ MODEL_NAMES = ['AMCS_TCN_FC']
 
 PCT_METRICS = ['accuracy', 'precision', 'recall', 'f1']
 RAW_METRICS = ['brier_score', 'rrmse', 'latency_ms', 'best_epoch', 'epochs_trained', 'train_time_s']
+METRIC_LABELS = {'accuracy_actions': 'acc 6 actions (primary)', 'accuracy': 'accuracy (all classes)'}
+
+# Thiết lập chuẩn của protocol SSHAR v5; lệch khỏi đó thì tên run có thêm hậu tố để không ghi đè
+SSHAR_STANDARD = {'epochs': 100, 'batch_size': 32, 'lr': 1e-3, 'early_stop_patience': 0, 'time_steps': 1000,
+                  'normalize': 'minmax', 'filters': [], 'seed': 42}
+SSHAR_VARIANT = 'amcs_tcn'  # tên mô hình trong tên run (sshar_esp_user_c<fold>_<variant>)
+
+
+def pct_keys(rows):
+    """Các metric phần trăm có trong kết quả (accuracy_actions chỉ có ở SSHAR)."""
+    return (['accuracy_actions'] if 'accuracy_actions' in rows[-1] else []) + PCT_METRICS
+
+
+def sshar_variant(config, seed):
+    """amcs_tcn + hậu tố cho mỗi thiết lập khác chuẩn (vd. amcs_tcn_zscore, amcs_tcn_lowpass-hamming-kalman)."""
+    st, parts = SSHAR_STANDARD, [SSHAR_VARIANT]
+    if config.get('filters'):
+        parts.append('-'.join(config['filters']))
+    if config.get('normalize', 'minmax') != st['normalize']:
+        parts.append({'zscore_sample': 'zscore', 'none': 'nonorm'}.get(config['normalize'], config['normalize']))
+    for key, tag in (('time_steps', 't'), ('epochs', 'e'), ('batch_size', 'b'), ('lr', 'lr'),
+                     ('early_stop_patience', 'p')):
+        if config[key] != st[key]:
+            parts.append(f"{tag}{config[key]:g}" if key == 'lr' else f"{tag}{config[key]}")
+    if seed != st['seed']:
+        parts.append(f"s{seed}")
+    return '_'.join(parts)
 
 
 def default_run_name(config, seeds, model_names):
-    """Tên run theo docs/kaggle_run_convention.md:
-    <DATASET>_<MODEL>_<user{k}|repeat>_p<PATIENCE>_seed<s1-s2-...>
-    (dataset có split cố định như UT-HAR: bỏ phần split)."""
-    parts = [config['dataset'], '+'.join(model_names)]
-    fk = config.get('fmt_kwargs', {})
+    """SSHAR: sshar_esp_user_c<fold>_<variant> (giống WiFormer v5, docs/kaggle_run_convention.md).
+    Dataset có split cố định (UT-HAR): <DATASET>_<MODEL>_p<PATIENCE>_seed<s1-s2-...>[_<normalize>]."""
     if config.get('format') == 'sshar':
-        parts.append(f"user{fk.get('user_case', 0)}" if fk.get('split_by', 'user') == 'user' else 'repeat')
-    parts += [f"p{config['early_stop_patience']}", 'seed' + '-'.join(map(str, seeds))]
+        fold = config['fmt_kwargs'].get('user_case', 0)
+        return f"{config['dataset'].lower()}_user_c{fold}_{sshar_variant(config, seeds[0])}"
+    parts = [config['dataset'], '+'.join(model_names),
+             f"p{config['early_stop_patience']}", 'seed' + '-'.join(map(str, seeds))]
     if config.get('normalize', 'minmax') != 'minmax':  # chuẩn hoá khác mặc định -> thêm hậu tố
         parts.append(config['normalize'])
     return '_'.join(parts)
@@ -114,23 +142,27 @@ def mean_std(values):
     return float(np.mean(values)), float(np.std(values))
 
 
-def summarize_model(model_dir, model_name, per_seed, class_names):
-    """写 per_seed.csv / per_class_mean_std.csv / summary.json，返回汇总字典。"""
+def summarize_model(model_dir, model_name, per_seed, class_names, write_files=True):
+    """写 per_seed.csv / per_class_mean_std.csv / summary.json，返回汇总字典。
+    write_files=False (SSHAR, 1 seed): chỉ trả về dict tổng hợp."""
     seeds = [r['seed'] for r in per_seed]
-    keys = PCT_METRICS + RAW_METRICS
-    write_csv(os.path.join(model_dir, 'per_seed.csv'), ['seed'] + keys + ['params', 'size_mb'],
-              [[r['seed']] + [r[k] for k in keys] + [r['params'], r['size_mb']] for r in per_seed])
-
-    summary = {'model': model_name, 'seeds': seeds, 'n_runs': len(per_seed),
+    pct = pct_keys(per_seed)
+    summary = {'model': model_name, 'seeds': seeds, 'n_runs': len(per_seed), 'pct_keys': pct,
                'params': per_seed[-1]['params'], 'size_mb': per_seed[-1]['size_mb']}
-    for k in PCT_METRICS:
+    for k in pct:
         summary[k + '_mean'], summary[k + '_std'] = (v * 100 for v in mean_std([r[k] for r in per_seed]))
     for k in RAW_METRICS:
         summary[k + '_mean'], summary[k + '_std'] = mean_std([r[k] for r in per_seed])
     if 'val_accuracy' in per_seed[-1]:  # cùng checkpoint, đo thêm trên val
-        for k in PCT_METRICS:
+        for k in pct:
             summary[f'val_{k}_mean'], summary[f'val_{k}_std'] = (
                 v * 100 for v in mean_std([r[f'val_{k}'] for r in per_seed]))
+    if not write_files:
+        return summary
+
+    keys = pct + RAW_METRICS
+    write_csv(os.path.join(model_dir, 'per_seed.csv'), ['seed'] + keys + ['params', 'size_mb'],
+              [[r['seed']] + [r[k] for k in keys] + [r['params'], r['size_mb']] for r in per_seed])
 
     # 每个类别的 precision / recall / f1 在各 seed 间的 mean ± std
     per_class = {}
@@ -157,12 +189,17 @@ def summarize_model(model_dir, model_name, per_seed, class_names):
 
 
 def write_run_summary(run_dir, summaries, config):
+    pct = summaries[-1]['pct_keys'] if summaries else PCT_METRICS
     write_csv(os.path.join(run_dir, 'summary.csv'),
-              ['model', 'n_runs'] + [f'{k}_{s}' for k in PCT_METRICS + RAW_METRICS for s in ('mean', 'std')]
+              ['model', 'n_runs'] + [f'{k}_{s}' for k in pct + RAW_METRICS for s in ('mean', 'std')]
               + ['params', 'size_mb'],
-              [[s['model'], s['n_runs']] + [round(s[f'{k}_{t}'], 4) for k in PCT_METRICS + RAW_METRICS
+              [[s['model'], s['n_runs']] + [round(s[f'{k}_{t}'], 4) for k in pct + RAW_METRICS
                                             for t in ('mean', 'std')] + [s['params'], round(s['size_mb'], 4)]
                for s in summaries])
+
+    def pm(s, key, fmt='.2f', unit=''):  # "m ± sd" nếu nhiều seed, chỉ "m" nếu 1 seed
+        m, sd = s[key + '_mean'], s[key + '_std']
+        return f"{m:{fmt}}{unit}" if s['n_runs'] == 1 else f"{m:{fmt}} ± {sd:{fmt}}{unit}"
 
     lines = [f"Dataset: {config['dataset']} ({config['num_classes']} classes, {config['antennas']} antennas, "
              f"{config['subcarriers']} subcarriers, T={config['time_steps']}"
@@ -171,23 +208,26 @@ def write_run_summary(run_dir, summaries, config):
              f"Data path: {config['data_path']}",
              f"Epochs: {config['epochs']} | batch: {config['batch_size']} | lr: {config['lr']} | "
              f"StepLR({config['lr_step']}, {config['lr_gamma']}) | early stop: "
-             f"{config['early_stop_patience'] if config['early_stop_patience'] > 0 else 'off'}",
+             f"{config['early_stop_patience'] if config['early_stop_patience'] > 0 else 'off'} | "
+             f"checkpoint tie: {config.get('checkpoint_tie', 'latest')} epoch | class weights: "
+             f"{config.get('class_weights')}",
              f"Filters: {' -> '.join(config.get('filters') or []) or 'none (raw)'} | "
              f"params: {json.dumps({k: v for k, v in config.get('filter_params', {}).items() if k in (config.get('filters') or [])})}",
              f"Normalize: {config.get('normalize', 'minmax')} | noise_std: {config.get('noise_std')}",
              f"Model = best val accuracy -> metrics on TEST (+ VAL) | split sizes: {config['split_sizes']}",
              *([f"Split: {config['split_desc']}"] if config.get('split_desc') else []),
-             '', "=== Kết quả trên TEST (mean ± std qua các seed, std với ddof=0) ==="]
+             '', "=== Kết quả trên TEST" + (" (mean ± std qua các seed, std với ddof=0)"
+                                              if summaries and summaries[-1]['n_runs'] > 1 else "") + " ==="]
     for s in summaries:
         lines.append(f"\n{s['model']}  (seeds: {s['seeds']})")
-        for k in PCT_METRICS:
-            lines.append(f"  {k:<10}: {s[k + '_mean']:6.2f} ± {s[k + '_std']:.2f} %")
+        for k in s['pct_keys']:
+            lines.append(f"  {METRIC_LABELS.get(k, k):<24}: {pm(s, k, unit=' %')}")
         if 'val_accuracy_mean' in s:
             lines.append('  VAL (cùng checkpoint): ' + ' | '.join(
-                f"{k} {s[f'val_{k}_mean']:.2f} ± {s[f'val_{k}_std']:.2f}" for k in PCT_METRICS))
-        lines.append(f"  {'brier':<10}: {s['brier_score_mean']:.4f} ± {s['brier_score_std']:.4f}")
-        lines.append(f"  {'rrmse':<10}: {s['rrmse_mean']:.4f} ± {s['rrmse_std']:.4f}")
-        lines.append(f"  params    : {s['params']:,} ({s['size_mb']:.3f} MB) | latency: "
+                f"{METRIC_LABELS.get(k, k)} {pm(s, f'val_{k}')}" for k in s['pct_keys']))
+        lines.append(f"  {'brier':<24}: {pm(s, 'brier_score', '.4f')}")
+        lines.append(f"  {'rrmse':<24}: {pm(s, 'rrmse', '.4f')}")
+        lines.append(f"  {'params':<24}: {s['params']:,} ({s['size_mb']:.3f} MB) | latency: "
                      f"{s['latency_ms_mean']:.2f} ms | best epoch: {s['best_epoch_mean']:.1f} | "
                      f"epochs: {s['epochs_trained_mean']:.1f} | train time: {s['train_time_s_mean']:.0f} s/seed")
 
@@ -213,11 +253,11 @@ def main():
     import argparse
     parser = add_common_args(argparse.ArgumentParser())
     parser.add_argument('--seeds', type=int, nargs='+', default=None,
-                        help="danh sách seed (mặc định config['seeds'] = [42])")
+                        help="danh sách seed (mặc định config['seeds'] = [42]; SSHAR: đúng 1 seed)")
     parser.add_argument('--results_dir', default='results', help='thư mục gốc chứa kết quả')
     parser.add_argument('--run_name', default=None,
                         help='tên thư mục lần chạy (mặc định theo docs/kaggle_run_convention.md, '
-                             'vd. SSHAR_ESP_AMCS_TCN_FC_final_user0_p10_seed42)')
+                             'vd. sshar_esp_user_c0_amcs_tcn)')
     args = parser.parse_args()
 
     # 配置见 config.py (默认 100 轮，严格对齐论文)
@@ -225,10 +265,14 @@ def main():
                           batch_size=args.batch_size, lr=args.lr, device=args.device,
                           filters=args.filters, normalize=args.normalize,
                           time_steps=args.time_steps, early_stop_patience=args.patience,
-                          split_by=args.split_by, user_case=args.user_case)
+                          user_case=args.user_case)
     class_names = config['class_names']
 
     seed_list = args.seeds or config['seeds']
+    flat = config['format'] == 'sshar'  # SSHAR: 1 seed, kết quả phẳng run_dir/{test,val}/ (protocol v5)
+    if flat and len(seed_list) != 1:
+        raise ValueError(f"SSHAR protocol v5 runs one seed per fold (got {seed_list}); "
+                         f"run each seed separately (the seed is part of the run name)")
 
     run_name = args.run_name or default_run_name(config, seed_list, MODEL_NAMES)
     run_dir = os.path.join(args.results_dir, run_name)
@@ -259,11 +303,15 @@ def main():
     if config['format'] == 'sshar':
         fk = config['fmt_kwargs']
         subj = sshar_split_subjects(config['data_path'], **fk)
-        config['split_desc'] = (f"{fk['split_by']}" + (f" case {fk['user_case']}" if fk['split_by'] == 'user' else '')
-                                + ' | ' + ' | '.join(f"{k}: {', '.join(s.replace('subject_', '') for s in v)}"
-                                                     for k, v in subj.items()))
+        config['split_desc'] = (f"user fold {fk['user_case']} | rooms: {', '.join(fk['rooms'])} | "
+                                + ' | '.join(f"{k}: {', '.join(s.replace('subject_', '') for s in subj.get(k, []))}"
+                                             for k in ('train', 'val', 'test')))
         print(f"👥 Split {config['split_desc']}", flush=True)
     config['split_sizes'] = {'train': len(train_set), 'val': len(val_set), 'test': len(test_set)}
+    expected = config.get('expected_split_sizes')
+    if expected and config['split_sizes'] != expected:
+        print(f"⚠️ WARNING: split sizes {config['split_sizes']} != protocol {expected} "
+              f"(wrong data folder / missing files?)", flush=True)
     print(f"📦 sizes: {config['split_sizes']} | seeds: {seed_list} | "
           f"sample shape: {tuple(train_set.x.shape[1:])} (antennas, T, subcarriers)")
     with open(os.path.join(run_dir, 'config.json'), 'w', encoding='utf-8') as f:
@@ -279,7 +327,7 @@ def main():
         print(f"🚀 开始评估模型: {model_name} (共需执行 {len(seed_list)} 次独立实验)")
         print("=" * 70)
 
-        model_dir = os.path.join(run_dir, model_name)
+        model_dir = run_dir if flat else os.path.join(run_dir, model_name)
         per_seed = []
 
         # 内层循环：不同的随机种子
@@ -295,30 +343,36 @@ def main():
             test_loader = DataLoader(test_set, config['batch_size'], shuffle=False)
 
             # 动态实例化模型与 Trainer，每个 seed 独立输出目录
-            seed_config = {**config, 'output_dir': os.path.join(model_dir, f'seed_{current_seed}')}
+            seed_dir = run_dir if flat else os.path.join(model_dir, f'seed_{current_seed}')
+            seed_config = {**config, 'output_dir': seed_dir}
             model = ModelClass(**model_kwargs(config))
             trainer = Trainer(model, train_loader, val_loader, test_loader, seed_config)
 
             trainer.run()
-            metrics_dict = trainer.test(class_names, title='TEST')
-            # cùng checkpoint, đo thêm trên val (file trong seed_<s>/val/)
+            # SSHAR: run_dir/test/ (summarize_folds.py đọc test/predictions.csv); UT-HAR: seed_<s>/
+            metrics_dict = trainer.test(class_names, subdir='test' if flat else None, title='TEST')
+            # cùng checkpoint, đo thêm trên val (file trong .../val/)
             val_metrics = trainer.test(class_names, loader=val_loader, subdir='val', title='VAL')
-            metrics_dict.update({f'val_{k}': val_metrics[k] for k in PCT_METRICS})
+            metrics_dict.update({f'val_{k}': val_metrics[k] for k in pct_keys([val_metrics])})
             per_seed.append({'seed': current_seed, **metrics_dict})
 
             # 每个 seed 结束后立即更新汇总 (会话中断也不会丢失已完成的结果)
-            summary = summarize_model(model_dir, model_name, per_seed, class_names)
+            summary = summarize_model(model_dir, model_name, per_seed, class_names, write_files=not flat)
             write_run_summary(run_dir, summaries + [summary], config)
 
             # 清理显存，防止下一个循环 OOM
             del trainer, model, train_loader, val_loader, test_loader
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            print(f"✨ 第 {i + 1} 次实验执行完毕 (acc={metrics_dict['accuracy']:.4f})，显存已清理。")
+            print(f"✨ 第 {i + 1} 次实验执行完毕 (acc={metrics_dict['accuracy']:.4f}"
+                  + (f", acc 6 actions={metrics_dict['accuracy_actions']:.4f}" if 'accuracy_actions' in metrics_dict
+                     else '') + ")，显存已清理。")
 
         summaries.append(summary)
         print(f"\n🎉 {model_name} {len(seed_list)}次完整评估结束！平均 Accuracy: "
               f"{summary['accuracy_mean']:.2f} ± {summary['accuracy_std']:.2f}%\n")
+    if flat:
+        print(f"📄 Predictions for summarize_folds.py: {os.path.abspath(os.path.join(run_dir, 'test', 'predictions.csv'))}")
 
     text = write_run_summary(run_dir, summaries, config)
     print("\n" + "=" * 75)

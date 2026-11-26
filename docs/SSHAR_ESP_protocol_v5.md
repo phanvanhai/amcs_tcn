@@ -8,9 +8,15 @@ Nó thay cho [SSHAR_ESP_protocol.md](SSHAR_ESP_protocol.md) (7:1:2, 8 lớp, 5 c
 Tham chiếu code phía WiFormer: `datasets.py` (`SSHAR_ALL_SUBJECTS`, `SSHAR_USER_PAIRS`,
 `sshar_user_folds`, `sshar_user_split_of`, `SSHAR_LABEL_MAP`), `train.py`, `summarize_folds.py`.
 
-## Tóm tắt những gì phải đổi so với code hiện tại
+**Đã triển khai cho AMCS-TCN ở nhánh `sshar_esp_v5`:** `datasets/csi_dataset.py` (cùng tên hằng số và
+hàm như trên), `config.py` (`DATASETS['SSHAR_ESP']`), `trainer.py` (`checkpoint_tie`,
+`accuracy_actions`, cột `subject`/`file`), `run_all.py` (tên run, thư mục `test/`), và
+`summarize_folds.py` riêng của repo này (không cần repo WiFormer). Cell Kaggle: [../kaggle.txt](../kaggle.txt).
+Cách chia theo lần lặp (`--split repeat`) đã bỏ.
 
-| Mục | Hiện tại (AMCS-TCN) | Theo protocol v5 |
+## Tóm tắt thay đổi so với code cũ (nhánh `sshar_esp`)
+
+| Mục | Code cũ (AMCS-TCN) | Theo protocol v5 |
 |---|---|---|
 | Tỉ lệ chia | 7:1:2 (4480 / 640 / 1280) | **6:2:2 (3840 / 1280 / 1280)** |
 | Cross-user | 5 case cũ (`--user_case`, val 1 người) | **5-fold theo cặp người** (mục 2), val 2 người |
@@ -32,7 +38,9 @@ Tham chiếu code phía WiFormer: `datasets.py` (`SSHAR_ALL_SUBJECTS`, `SSHAR_US
 
 Bộ dữ liệu local `CodeForPaper/benchmark/data/sshar_amp_interp` có cả `room_01` (người 01..10, gồm cả
 05..08 không thuộc protocol). Nếu đọc cả hai phòng, người 05..08 sẽ bị xếp vào train và số mẫu sai
-(8960 / 2560 / 1280). Ở local, tạo một thư mục chỉ chứa `room_02` (vd. junction
+(8960 / 2560 / 1280). AMCS-TCN chỉ đọc các phòng trong `fmt_kwargs['rooms'] = ['room_02']` và báo lỗi
+nếu gặp người ngoài danh sách 10 người, nên `--data_path` trỏ thẳng vào `sshar_amp_interp` cũng được.
+Mô hình khác không có bộ lọc phòng thì tạo một thư mục chỉ chứa `room_02` (vd. junction
 `mklink /J <thư mục mới>\room_02 <...>\sshar_amp_interp\room_02`). Trên Kaggle, dataset chỉ có `room_02`.
 
 ## 2. Chia train / val / test: cross-user 5-fold, 6:2:2
@@ -119,8 +127,9 @@ trên toàn bộ dự đoán gộp của 5 fold** (4800 mẫu hành động), l�
 
 ## 6. Định dạng kết quả để so cặp với WiFormer v5
 
-`summarize_folds.py` (repo `wiformer`) tìm các thư mục tên **`sshar_esp_user_c{fold}_{tên}`** ở mọi độ sâu
-dưới `--root` và đọc **`<thư mục>/test/predictions.csv`**. Mỗi lần chạy AMCS-TCN cần ghi thêm:
+`summarize_folds.py` (repo này, và bản cùng tên ở repo `wiformer`) tìm các thư mục tên
+**`sshar_esp_user_c{fold}_{tên}`** ở mọi độ sâu dưới `--root` và đọc **`<thư mục>/test/predictions.csv`**.
+Với AMCS-TCN, thư mục run chính là thư mục này:
 
 ```
 <results>/sshar_esp_user_c{fold}_amcs_tcn/test/predictions.csv
@@ -135,6 +144,8 @@ sample,true,pred,subject,file
 ...
 ```
 
+AMCS-TCN ghi thêm các cột `correct`, `p_<lớp>` (xác suất softmax) sau 5 cột trên.
+
 **Thứ tự mẫu trong tập test phải giống hệt WiFormer**, vì McNemar so từng mẫu theo vị trí:
 
 1. người tăng dần (`subject_13` rồi `subject_14`, theo thứ tự tên thư mục),
@@ -144,19 +155,26 @@ sample,true,pred,subject,file
 `summarize_folds.py` sẽ báo lỗi nếu nhãn thật của hai mô hình lệch nhau ở cùng vị trí. Hai cột
 `subject`, `file` không bắt buộc nhưng nên có, để kiểm tra thứ tự khi cần.
 
-Ví dụ so sánh sau khi có đủ 5 fold của cả hai:
+Ví dụ, sau khi có đủ 5 fold:
 
 ```
+python summarize_folds.py --root results                                  # chỉ AMCS-TCN
 python summarize_folds.py --root <thư mục chứa kết quả WiFormer và AMCS-TCN> --variants full amcs_tcn
 ```
 
+Script của repo này in từng fold (acc 6 hành động, acc 7 lớp, F1 macro), mean ± std (ddof = 1), kết quả
+trên dự đoán gộp, và McNemar exact hai phía từng cặp variant (6 hành động và 7 lớp); báo lỗi nếu nhãn
+thật hoặc `subject`/`file` của hai mô hình lệch nhau ở cùng vị trí.
+
 ## 7. Checklist
 
-- [ ] Chỉ đọc `room_02`; đủ 3 receiver cho mỗi bản ghi
-- [ ] Chia theo mục 2; fold 0..4 chọn bằng một tham số (vd. `--user_case`); số mẫu 3840 / 1280 / 1280
-- [ ] 7 lớp theo `SSHAR_LABEL_MAP`; `class_weights: None`
-- [ ] Batch 32, 100 epoch đủ (`--patience 0`), Adam lr 0.001, seed 42
-- [ ] Checkpoint theo val acc cao nhất, hoà thì giữ epoch sớm nhất
-- [ ] Thống kê chuẩn hoá chỉ từ train của fold
-- [ ] Ghi `sshar_esp_user_c{fold}_amcs_tcn/test/predictions.csv`, đúng thứ tự mẫu ở mục 6
-- [ ] Báo cáo accuracy 6 hành động (chính), accuracy 7 lớp, F1 macro; trung bình ± std qua 5 fold
+Trạng thái của AMCS-TCN (nhánh `sshar_esp_v5`):
+
+- [x] Chỉ đọc `room_02`; đủ 3 receiver cho mỗi bản ghi (thiếu file ở receiver nào thì báo lỗi)
+- [x] Chia theo mục 2; fold 0..4 chọn bằng `--user_case`; số mẫu 3840 / 1280 / 1280 (đã kiểm tra cả 5 fold trên dữ liệu local)
+- [x] 7 lớp theo `SSHAR_LABEL_MAP`; `class_weights: None`
+- [x] Batch 32, 100 epoch đủ (patience mặc định 0), Adam lr 0.001, seed 42
+- [x] Checkpoint theo val acc cao nhất, hoà thì giữ epoch sớm nhất (`checkpoint_tie: 'earliest'`)
+- [x] Thống kê chuẩn hoá chỉ từ train của fold (`minmax`: min/max của tập train)
+- [x] Ghi `sshar_esp_user_c{fold}_amcs_tcn/test/predictions.csv`, đúng thứ tự mẫu ở mục 6
+- [x] Báo cáo accuracy 6 hành động (chính), accuracy 7 lớp, F1 macro; trung bình ± std qua 5 fold (`summarize_folds.py`)

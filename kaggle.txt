@@ -1,0 +1,60 @@
+# AMCS-TCN trên SSHAR ESP, protocol v5 (docs/SSHAR_ESP_protocol_v5.md, docs/kaggle_run_convention.md)
+# Dán nguyên cell này vào một cell Kaggle. Notebook: GPU (T4), Internet = On.
+# Chỉ sửa phần CẤU HÌNH.
+
+# ===================== CẤU HÌNH =====================
+DATASET_DIR = "/kaggle/input/datasets/phanvanhai/csi-room-02-0707"
+FOLDS     = [0]          # fold cross-user 0..4; [0, 1, 2, 3, 4] để chạy cả 5 fold (mỗi fold một run)
+FILTERS   = "none"       # "none" (mặc định) | "lowpass hamming kalman"
+NORMALIZE = "minmax"     # "minmax" (mặc định) | "zscore_sample" | "none"
+
+# ===================== CODE =====================
+REPO_URL = "https://github.com/phanvanhai/amcs_tcn.git"
+BRANCH   = "sshar_esp_v5"
+REPO_DIR = "amcs_tcn"
+
+# Tên run giống WiFormer v5: sshar_esp_user_c{fold}_{variant} (variant thêm hậu tố khi lệch thiết lập chuẩn)
+VARIANT = ("amcs_tcn" + ("" if FILTERS == "none" else "_" + FILTERS.replace(" ", "-"))
+           + {"minmax": "", "zscore_sample": "_zscore", "none": "_nonorm"}[NORMALIZE])
+
+import os, glob
+%cd /kaggle/working
+if os.path.isdir(REPO_DIR):
+    %cd {REPO_DIR}
+    !git fetch origin && git checkout {BRANCH} && git reset --hard origin/{BRANCH}
+else:
+    !git clone -b {BRANCH} {REPO_URL} {REPO_DIR}
+    %cd {REPO_DIR}
+!git log --oneline -1
+!pip install -q -r requirements.txt
+
+# ===================== DỮ LIỆU =====================
+# DATA = thư mục CHỨA room_02 (tự dò, kể cả khi có lớp sshar_amp_interp/ ở giữa)
+hits = glob.glob(f"{DATASET_DIR}/**/room_02/esp/rx_00", recursive=True)
+assert hits, f"Không thấy room_02/esp/rx_00 trong {DATASET_DIR}"
+DATA = hits[0].rsplit('/room_02', 1)[0]
+print(f"DATA = {DATA}\nVARIANT = {VARIANT}\nFOLDS = {FOLDS}")
+
+# ===================== TRAIN -> CHỌN CHECKPOINT THEO VAL -> TEST (từng fold) =====================
+from IPython.display import Image, display, Markdown
+for fold in FOLDS:
+    RUN = f"sshar_esp_user_c{fold}_{VARIANT}"
+    display(Markdown(f"## Fold {fold}: `{RUN}`"))
+    !python -u run_all.py --dataset SSHAR_ESP --filters {FILTERS} --normalize {NORMALIZE} --user_case {fold} --data_path "{DATA}" --results_dir results --run_name {RUN}
+
+    !cat results/{RUN}/summary.txt
+    for title, name in [("Loss / accuracy theo epoch (train vs val)", "curve.png"),
+                        ("Confusion matrix trên TEST (chuẩn hoá theo hàng)", "test/cm_normalized.png"),
+                        ("Confusion matrix trên TEST (số mẫu)", "test/cm.png"),
+                        ("Confusion matrix trên VAL (cùng checkpoint, chuẩn hoá)", "val/cm_normalized.png")]:
+        path = f"results/{RUN}/{name}"
+        if os.path.exists(path):
+            display(Markdown(f"**{title}**"))
+            display(Image(filename=path, width=700))
+
+# ===================== GỘP CÁC FOLD ĐÃ CÓ + NÉN =====================
+!python summarize_folds.py --root results --variants {VARIANT} --out results/folds_{VARIANT}.csv
+ZIP = f"/kaggle/working/sshar_esp_{VARIANT}_c{'-'.join(map(str, FOLDS))}.zip"
+runs = " ".join(f"sshar_esp_user_c{f}_{VARIANT}" for f in FOLDS)
+!cd results && zip -qr {ZIP} {runs} folds_{VARIANT}.csv
+print(f"Đã nén: {ZIP}")

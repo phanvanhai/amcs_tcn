@@ -4,6 +4,9 @@
 """
 from pathlib import Path
 
+from datasets.csi_dataset import (SSHAR_ACTION_CLASSES, SSHAR_CLASS_NAMES, SSHAR_LABEL_MAP,
+                                  SSHAR_NUM_FOLDS)
+
 _ROOT = Path(__file__).parent
 
 DATASETS = {
@@ -24,28 +27,35 @@ DATASETS = {
         # tăng nhãn 5, 6 ít mẫu). Có thể đặt 'auto' (nghịch tần suất) hoặc None (không trọng số).
         'class_weights': [1.0, 1.0, 0.8, 1.0, 0.8, 1.5, 2.0],
         'paper_reference': True,   # in số liệu bài báo trong summary.txt (bài báo có chạy UT-HAR)
+        'checkpoint_tie': 'latest',  # val acc hoà -> lấy epoch muộn hơn (`>=`, như code gốc)
     },
-    # SSHAR, thiết bị ESP32: 3 receiver x 1 anten, 56 subcarrier, 1000 điểm (5 s).
-    # room_XX/esp/rx_YY/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy, mỗi file (1, 56, 1000).
-    # 10 người x 8 hành động x 80 mẫu = 6400 mẫu (800/lớp). Chia 7:1:2 -> 4480/640/1280:
-    #   split_by='user'   (mặc định, cross-user): case k của benchmark, 7 người train / 1 người val / 2 người test
-    #                     case 0: train 1,2,3,4,9,10,11 | val 12 | test 13,14 (đổi bằng --user_case 0..4,
-    #                     bảng 5 case: docs/kaggle_run_convention.md mục 4)
-    #   split_by='repeat' : chia theo lần lặp, người nào cũng có ở cả 3 tập (xem docs/SSHAR_ESP_protocol.md)
+    # SSHAR, thiết bị ESP32, theo docs/SSHAR_ESP_protocol_v5.md (giống WiFormer v5):
+    # room_02/esp/rx_YY/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy, mỗi file (1, 56, 1000) -> mẫu (3, 1000, 56).
+    # 10 người x 8 hành động x 80 bản ghi = 6400 mẫu, 7 lớp (act05 + act08 = 'static').
+    # Cross-user 5-fold 6:2:2 (--user_case = fold 0..4): test = cặp f, val = cặp (f+1) mod 5,
+    # train = 6 người còn lại -> 3840 / 1280 / 1280. Fold 0: train 1,3,4,9,11,12 | val 2,10 | test 13,14.
     'SSHAR_ESP': {
         'format': 'sshar',
         'data_path': str((_ROOT / '../../../CodeForPaper/benchmark/data/sshar_amp_interp').resolve()),
         'fmt_kwargs': {'device': 'esp', 'rx_list': ['rx_00', 'rx_01', 'rx_02'],
-                       'labels': [1, 2, 3, 4, 5, 6, 7, 8],    # act id trong tên file -> nhãn 0..7
-                       'split_by': 'user', 'user_case': 0},
+                       'rooms': ['room_02'],          # chỉ room_02 (local còn room_01, bị bỏ qua)
+                       'labels': dict(SSHAR_LABEL_MAP),  # act -> lớp 0..6
+                       'user_case': 0},               # fold 0..4
         'antennas': 3,          # = số rx x số anten mỗi rx -> 3 luồng MCS
         'subcarriers': 56,
         'raw_time_steps': 1000,
         # Độ dài đưa vào model; nhỏ hơn 1000 thì lấy trung bình khối (vd. --time_steps 250).
         'time_steps': 1000,     # T=1000, batch 32: ~11 GB activation khi train
-        'class_names': ['act01', 'act02', 'act03', 'act04', 'act05', 'act06', 'act07', 'act08'],
-        'class_weights': None,  # dữ liệu cân bằng
+        'class_names': list(SSHAR_CLASS_NAMES),
+        'action_classes': list(SSHAR_ACTION_CLASSES),  # accuracy 6 hành động = thước đo chính
+        'class_weights': None,  # giữ phân bố 2:1 của lớp static, không trọng số (giống WiFormer v5)
         'paper_reference': False,
+        # Thiết lập riêng của protocol v5 (ghi đè TRAIN / PREPROCESS):
+        'early_stop_patience': 0,    # chạy đủ 100 epoch
+        'checkpoint_tie': 'earliest',  # val acc hoà -> giữ epoch sớm nhất (chỉ lưu khi lớn hơn hẳn)
+        'filters': [],               # không lọc (kết quả UT-HAR: lọc không giúp ích); --filters để bật
+        'seeds': [42],
+        'expected_split_sizes': {'train': 3840, 'val': 1280, 'test': 1280},
     },
 }
 
@@ -58,7 +68,7 @@ TRAIN = {
     'epochs': 100,
     'lr_step': 20,             # StepLR step_size
     'lr_gamma': 0.5,           # StepLR gamma
-    'early_stop_patience': 10,   # dừng sớm: 10 epoch liên tiếp val acc không cải thiện (protocol chung); 0 = tắt
+    'early_stop_patience': 10,   # dừng sớm: 10 epoch liên tiếp val acc không cải thiện; 0 = tắt (SSHAR_ESP: 0)
     'noise_std': 0.02,         # độ lớn nhiễu Gaussian (jittering) khi train, 0 để tắt
     'save_dir': 'model',
     'log_dir': 'logs',
@@ -94,8 +104,8 @@ def _is_data_root(path, fmt, fmt_kwargs):
                 and os.path.isfile(os.path.join(path, 'label', 'y_train.csv')))
     if fmt == 'sshar':
         dev, rx = fmt_kwargs['device'], fmt_kwargs['rx_list'][0]
-        return any(d.startswith('room') and os.path.isdir(os.path.join(path, d, dev, rx))
-                   for d in os.listdir(path))
+        rooms = fmt_kwargs.get('rooms') or [d for d in os.listdir(path) if d.startswith('room')]
+        return all(os.path.isdir(os.path.join(path, d, dev, rx)) for d in rooms) and bool(rooms)
     raise ValueError(f"Unknown dataset format {fmt!r}")
 
 
@@ -124,13 +134,14 @@ def build_config(dataset='UT_HAR', **overrides):
     if dataset not in DATASETS:
         raise ValueError(f"Unknown dataset {dataset!r}, available: {list(DATASETS)}")
     cfg = {**TRAIN, **PREPROCESS, **DATASETS[dataset], 'dataset': dataset}
-    split_over = {k: overrides.pop(k) for k in ('split_by', 'user_case') if overrides.get(k) is not None}
-    overrides = {k: v for k, v in overrides.items() if k not in ('split_by', 'user_case')}
+    user_case = overrides.pop('user_case', None)
     cfg.update({k: v for k, v in overrides.items() if v is not None})
-    if split_over:
+    if user_case is not None:
         if cfg['format'] != 'sshar':
-            raise ValueError(f"--split / --user_case only apply to SSHAR datasets (dataset {dataset!r} has a fixed split)")
-        cfg['fmt_kwargs'] = {**cfg['fmt_kwargs'], **split_over}
+            raise ValueError(f"--user_case only applies to SSHAR datasets (dataset {dataset!r} has a fixed split)")
+        if not 0 <= user_case < SSHAR_NUM_FOLDS:
+            raise ValueError(f"--user_case (fold) must be 0..{SSHAR_NUM_FOLDS - 1}, got {user_case}")
+        cfg['fmt_kwargs'] = {**cfg['fmt_kwargs'], 'user_case': user_case}
     if 'none' in (cfg.get('filters') or []):
         cfg['filters'] = []
 
@@ -143,8 +154,10 @@ def build_config(dataset='UT_HAR', **overrides):
         cfg['data_path'] = found
     cfg['num_classes'] = len(cfg['class_names'])
     labels = cfg.get('fmt_kwargs', {}).get('labels')
-    if labels is not None and len(labels) != cfg['num_classes']:
-        raise ValueError(f"fmt_kwargs.labels has {len(labels)} entries but there are {cfg['num_classes']} classes")
+    if labels is not None:
+        n_lab = len(set(labels.values())) if isinstance(labels, dict) else len(labels)
+        if n_lab != cfg['num_classes']:
+            raise ValueError(f"fmt_kwargs.labels gives {n_lab} classes but class_names has {cfg['num_classes']}")
     cfg.setdefault('device', 'cuda' if torch.cuda.is_available() else 'cpu')
 
     w = cfg.get('class_weights')
@@ -182,12 +195,12 @@ def add_common_args(parser):
     parser.add_argument('--epochs', type=int, default=None)
     parser.add_argument('--batch_size', type=int, default=None)
     parser.add_argument('--lr', type=float, default=None)
-    parser.add_argument('--split', dest='split_by', default=None, choices=['user', 'repeat'],
-                        help="SSHAR: 'user' = cross-user (mặc định), 'repeat' = theo lần lặp")
     parser.add_argument('--user_case', type=int, default=None,
-                        help='SSHAR cross-user: case 0..4 (mặc định 0: train 1,2,3,4,9,10,11 | val 12 | test 13,14)')
+                        help='SSHAR cross-user: fold 0..4 (protocol v5; mặc định 0: train 1,3,4,9,11,12 | '
+                             'val 2,10 | test 13,14)')
     parser.add_argument('--patience', type=int, default=None,
-                        help='dừng sớm sau N epoch liên tiếp val acc không cải thiện (mặc định 10; 0 = tắt)')
+                        help='dừng sớm sau N epoch liên tiếp val acc không cải thiện '
+                             '(mặc định 10, SSHAR_ESP 0; 0 = tắt)')
     parser.add_argument('--time_steps', type=int, default=None,
                         help='độ dài thời gian đưa vào model (phải chia hết độ dài gốc; giảm bằng trung bình khối)')
     parser.add_argument('--device', default=None)

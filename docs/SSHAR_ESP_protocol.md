@@ -1,4 +1,9 @@
-# SSHAR ESP: dữ liệu và quy ước train chung
+# SSHAR ESP: dữ liệu và quy ước train chung (BẢN CŨ)
+
+> **Đã thay bằng [SSHAR_ESP_protocol_v5.md](SSHAR_ESP_protocol_v5.md)** (5-fold theo cặp người 6:2:2,
+> 7 lớp, 100 epoch đủ). Code từ nhánh `sshar_esp_v5` không còn chạy được cách chia ở note này
+> (7:1:2, 8 lớp, 5 case cũ, chia theo lần lặp). Giữ lại để tham khảo kết quả cũ trên nhánh `sshar_esp`.
+> Phần thông số thiết bị và cấu trúc thư mục (mục 1, 2) vẫn đúng.
 
 Note này cố định **thông số thiết bị, cấu trúc dữ liệu, cách chia train/val/test và thiết lập train**
 cho dataset SSHAR ESP. Mọi mô hình trong benchmark (AMCS-TCN và các mô hình khác) đều phải theo đúng

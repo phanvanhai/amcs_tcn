@@ -7,17 +7,15 @@ Two on-disk formats (config: DATASETS[...]['format']):
     <data_path>/label/y_{train,val,test}.csv  -> (N,) integer labels 0..num_classes-1
     (UT-HAR verified antenna-major: adjacent-column correlation breaks exactly at 29|30 and 59|60.)
 
-'sshar' (SSHAR ESP / ASUS, one .npy per receiver per recording):
+'sshar' (SSHAR ESP, one .npy per receiver per recording), protocol docs/SSHAR_ESP_protocol_v5.md:
     <data_path>/room_XX/<device>/rx_YY/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy -> (ant, sub, T)
-    The receivers in `rx_list` are stacked into rx * ant streams (ESP32: 3 rx x 1 ant = 3 streams,
-    56 subcarriers). Labels: act in `labels` -> index in that list. Two splits (split_by), both 7:1:2:
-      'user'   (cross-user, default): user case k of the benchmark (SSHAR_USER_CASES[k] = 8 train
-               subjects); SSHAR_VAL_SUBJECTS[k] of those 8 is held out as the val subject, the
-               remaining subjects are test. Case 0: train 1,2,3,4,9,10,11 / val 12 / test 13,14
-               -> 4480 / 640 / 1280. Table: docs/kaggle_run_convention.md section 4.
-      'repeat' (same subjects in every set): exactly 7:1:2 per (subject, class): test = dir0 rep 9-10 /
-               dir!=0 rep 5 (same test set as the benchmark); val = dir0 rep 8 / dir!=0 rep 4 of one
-               direction (dir01 for odd positions, dir02 for even ones); train = the rest.
+    Only the rooms in `rooms` are read (v5: room_02). The receivers in `rx_list` are stacked into
+    rx * ant streams (ESP32: 3 rx x 1 ant = 3 streams, 56 subcarriers). Labels: `labels` maps the act id
+    in the file name to a class (v5: 7 classes, act05 and act08 -> 'static').
+    Split: cross-user 5-fold, 6:2:2. The 10 subjects form 5 fixed pairs (SSHAR_USER_PAIRS); fold f:
+    test = pair f, val = pair (f + 1) mod 5, train = the other 6 subjects -> 3840 / 1280 / 1280.
+    Sample order: subject ascending, then file name ascending (rx_00 listing), never shuffled; the
+    (subject, file) of every sample is kept in CSIDataset.meta.
 
 Pipeline (both formats): optional denoising (datasets/preprocess.py, per series, along time, at the
 raw rate) -> optional time downsampling (mean over blocks of raw_T // time_steps samples) ->
@@ -45,21 +43,18 @@ from datasets.preprocess import apply_filters
 _cache = {}
 
 SSHAR_PATTERN = re.compile(r'act(\d+)_pos(\d+)_dir(\d+)_rep(\d+)')
-SSHAR_SPLIT_VERSION = 'v3'  # đổi khi sửa cách chia để cache trên đĩa không bị dùng nhầm
+SSHAR_SPLIT_VERSION = 'v5'  # đổi khi sửa cách chia để cache trên đĩa không bị dùng nhầm
 
-# Các case chia theo người của benchmark (CodeForPaper/benchmark/datasets.py, USER_CASES['sshar']):
-# danh sách 8 người dùng để train; người còn lại là test. Người val tách từ 8 người đó theo
-# SSHAR_VAL_SUBJECTS (docs/kaggle_run_convention.md mục 4): case 0 giữ người cuối (12); case 1-4 chọn
-# ngẫu nhiên random.Random(42), không trùng nhau giữa các case.
-SSHAR_USER_CASES = [
-    [1, 2, 3, 4, 9, 10, 11, 12],
-    [1, 3, 4, 9, 11, 12, 13, 14],
-    [1, 2, 4, 9, 10, 12, 13, 14],
-    [2, 3, 4, 10, 11, 12, 13, 14],
-    [1, 2, 4, 9, 10, 11, 13, 14],
-]
-SSHAR_VAL_SUBJECTS = [12, 13, 1, 2, 10]
-assert all(v in c for v, c in zip(SSHAR_VAL_SUBJECTS, SSHAR_USER_CASES))
+# Protocol v5 (docs/SSHAR_ESP_protocol_v5.md mục 2), giống hệt WiFormer v5 (datasets.py):
+# 10 người ghép thành 5 cặp cố định; fold f: test = cặp f, val = cặp (f + 1) mod 5, train = 6 người còn lại.
+SSHAR_ALL_SUBJECTS = [1, 2, 3, 4, 9, 10, 11, 12, 13, 14]
+SSHAR_USER_PAIRS = [(13, 14), (2, 10), (3, 11), (1, 9), (4, 12)]
+SSHAR_NUM_FOLDS = len(SSHAR_USER_PAIRS)
+
+# act trong tên file -> lớp (mục 3): nằm im (act05) và phòng trống (act08) gộp thành 'static'
+SSHAR_LABEL_MAP = {1: 0, 2: 1, 3: 2, 4: 3, 6: 4, 7: 5, 5: 6, 8: 6}
+SSHAR_CLASS_NAMES = ['sit_down', 'stand_up', 'pick_up', 'fall', 'walk', 'run', 'static']
+SSHAR_ACTION_CLASSES = [0, 1, 2, 3, 4, 5]  # thước đo chính: accuracy trên 6 lớp hành động
 
 # Cache mảng thô của từng split ra đĩa (.npy) để lần chạy sau trong cùng phiên nạp nhanh.
 # Mặc định bật trên Kaggle (/tmp/csi_cache); đặt CSI_CACHE_DIR="" để tắt, hoặc trỏ thư mục khác.
@@ -89,45 +84,52 @@ def _load_sensefi(data_path, split, antennas, subcarriers):
     return np.ascontiguousarray(x), y
 
 
-def sshar_user_split_of(subject_id, user_case=0):
-    """Cross-user 7:1:2 split: 7 train subjects, 1 val subject, the rest test (see module docstring)."""
-    if subject_id not in SSHAR_USER_CASES[user_case]:
-        return 'test'
-    return 'val' if subject_id == SSHAR_VAL_SUBJECTS[user_case] else 'train'
+def sshar_user_folds(fold=0):
+    """(train, val, test) subject ids of cross-user fold `fold` (protocol v5, 6:2:2)."""
+    if not 0 <= fold < SSHAR_NUM_FOLDS:
+        raise ValueError(f"fold (--user_case) must be 0..{SSHAR_NUM_FOLDS - 1}, got {fold}")
+    test = list(SSHAR_USER_PAIRS[fold])
+    val = list(SSHAR_USER_PAIRS[(fold + 1) % SSHAR_NUM_FOLDS])
+    train = [s for s in SSHAR_ALL_SUBJECTS if s not in test + val]
+    return train, val, test
 
 
-def sshar_split_of(pos, direction, rep):
-    """7:1:2 repetition split (see module docstring)."""
-    if direction == 0:  # 10 repetitions: 1-7 train, 8 val, 9-10 test
-        return 'test' if rep > 8 else 'val' if rep == 8 else 'train'
-    # 2 directions x 5 repetitions: rep 5 test; rep 4 of one direction (alternating by pos) val
-    if rep == 5:
-        return 'test'
-    val_dir = 1 if pos % 2 else 2
-    return 'val' if rep == 4 and direction == val_dir else 'train'
+def sshar_user_split_of(subject_id, fold=0):
+    if subject_id not in SSHAR_ALL_SUBJECTS:
+        raise ValueError(f"subject {subject_id} is not one of the protocol subjects {SSHAR_ALL_SUBJECTS} "
+                         f"(wrong room? only room_02 belongs to the protocol)")
+    _, val, test = sshar_user_folds(fold)
+    return 'test' if subject_id in test else 'val' if subject_id in val else 'train'
+
+
+def _label_map(labels):
+    """`labels`: dict {act: class} (v5) or list of acts (act -> index in the list)."""
+    if isinstance(labels, dict):
+        return {int(a): int(c) for a, c in labels.items()}
+    return {int(a): i for i, a in enumerate(labels)}
 
 
 _index_cache = {}
 
 
-def _sshar_index(data_path, device, rx_list, labels, split_by='user', user_case=0):
-    """[(split, label_idx, [file per rx])] for every recording present in all receivers.
+def _sshar_index(data_path, device, rx_list, labels, rooms, user_case=0):
+    """[(split, label_idx, [file per rx], subject_id)] for every recording present in all receivers.
 
-    Built once per argument set; existence is checked with one directory listing per
-    (receiver, subject) instead of one stat per file (much faster on network file systems).
+    Order: room, subject folder, file name (rx_00), all ascending. Built once per argument set;
+    existence is checked with one directory listing per (receiver, subject) instead of one stat per
+    file (much faster on network file systems).
     """
-    if split_by not in ('user', 'repeat'):
-        raise ValueError(f"split_by must be 'user' or 'repeat', got {split_by!r}")
-    if split_by == 'user' and not 0 <= user_case < len(SSHAR_USER_CASES):
-        raise ValueError(f"user_case must be 0..{len(SSHAR_USER_CASES) - 1}, got {user_case}")
-    key = _key(os.path.abspath(data_path), device, rx_list, labels, split_by, user_case)
+    sshar_user_folds(user_case)  # kiểm tra số fold
+    key = _key(os.path.abspath(data_path), device, rx_list, labels, rooms, user_case)
     if key in _index_cache:
         return _index_cache[key]
-    root, label_map, index = Path(data_path), {a: i for i, a in enumerate(labels)}, []
-    for room in sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith('room')):
+    root, label_map, index = Path(data_path), _label_map(labels), []
+    missing_rooms = [r for r in rooms if not (root / r / device / rx_list[0]).is_dir()]
+    if missing_rooms:
+        raise FileNotFoundError(f"{missing_rooms} not found under {data_path} "
+                                f"(expected <data_path>/<room>/{device}/{rx_list[0]}/)")
+    for room in (root / r for r in sorted(rooms)):
         first = room / device / rx_list[0]
-        if not first.is_dir():
-            continue
         for subject in sorted(p.name for p in first.iterdir() if p.is_dir() and p.name.startswith('subject')):
             listing = {rx: set(os.listdir(room / device / rx / subject))
                        if (room / device / rx / subject).is_dir() else set() for rx in rx_list}
@@ -135,14 +137,13 @@ def _sshar_index(data_path, device, rx_list, labels, split_by='user', user_case=
                 m = SSHAR_PATTERN.search(name)
                 if m is None or int(m.group(1)) not in label_map:
                     continue
-                act, pos, direction, rep = map(int, m.groups())
+                act = int(m.group(1))
                 missing = [rx for rx in rx_list if name not in listing[rx]]
                 if missing:
                     raise FileNotFoundError(f"{name} missing in {missing} ({room.name}/{subject})")
                 files = [room / device / rx / subject / name for rx in rx_list]
-                split = (sshar_user_split_of(int(subject.split('_')[1]), user_case) if split_by == 'user'
-                         else sshar_split_of(pos, direction, rep))
-                index.append((split, label_map[act], files))
+                sid = int(subject.split('_')[1])
+                index.append((sshar_user_split_of(sid, user_case), label_map[act], files, sid))
     if not index:
         raise FileNotFoundError(f"No SSHAR files for device={device!r}, rx={rx_list}, labels={labels} "
                                 f"under {data_path}")
@@ -150,19 +151,24 @@ def _sshar_index(data_path, device, rx_list, labels, split_by='user', user_case=
     return index
 
 
-def sshar_split_subjects(data_path, device, rx_list, labels, split_by='user', user_case=0):
+def sshar_split_subjects(data_path, device, rx_list, labels, rooms, user_case=0):
     """{split: sorted subject folder names} for logging / reports."""
     out = {}
-    for split, _, files in _sshar_index(data_path, device, rx_list, labels, split_by, user_case):
+    for split, _, files, _ in _sshar_index(data_path, device, rx_list, labels, rooms, user_case):
         out.setdefault(split, set()).add(files[0].parent.name)
     return {k: sorted(v) for k, v in sorted(out.items())}
 
 
-def _load_sshar(data_path, split, antennas, subcarriers, device, rx_list, labels, split_by='user',
-                user_case=0):
+def sshar_meta(data_path, split, device, rx_list, labels, rooms, user_case=0):
+    """[(subject_id, file name)] of `split`, in the same order as the loaded samples."""
+    return [(sid, files[0].name) for s, _, files, sid in
+            _sshar_index(data_path, device, rx_list, labels, rooms, user_case) if s == split]
+
+
+def _load_sshar(data_path, split, antennas, subcarriers, device, rx_list, labels, rooms, user_case=0):
     cache = None
     if CACHE_DIR:
-        h = hashlib.md5(_key(os.path.abspath(data_path), split, device, rx_list, labels, split_by,
+        h = hashlib.md5(_key(os.path.abspath(data_path), split, device, rx_list, labels, rooms,
                              user_case, SSHAR_SPLIT_VERSION).encode()).hexdigest()[:12]
         cache = os.path.join(CACHE_DIR, f'sshar_{device}_{split}_{h}')
         if os.path.isfile(cache + '_y.npy'):
@@ -171,7 +177,7 @@ def _load_sshar(data_path, split, antennas, subcarriers, device, rx_list, labels
             return x, y
 
     t0 = time.time()
-    items = [(lab, files) for s, lab, files in _sshar_index(data_path, device, rx_list, labels, split_by, user_case)
+    items = [(lab, files) for s, lab, files, _ in _sshar_index(data_path, device, rx_list, labels, rooms, user_case)
              if s == split]
     if not items:
         raise ValueError(f"SSHAR split {split!r} is empty")
@@ -281,6 +287,10 @@ class CSIDataset(Dataset):
 
         self.x = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32))
         self.y = torch.from_numpy(y)
+        # (subject_id, file name) của từng mẫu (chỉ SSHAR), cùng thứ tự với x, y
+        self.meta = sshar_meta(data_path, split, **(fmt_kwargs or {})) if fmt == 'sshar' else None
+        if self.meta is not None and len(self.meta) != len(self.y):
+            raise RuntimeError(f"{split}: {len(self.meta)} meta rows for {len(self.y)} samples (stale cache?)")
 
     def __len__(self):
         return len(self.y)
