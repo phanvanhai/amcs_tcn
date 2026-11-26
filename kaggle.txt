@@ -3,8 +3,11 @@
 # Chỉ sửa phần CẤU HÌNH.
 
 # ===================== CẤU HÌNH =====================
-DATASET_DIR = "/kaggle/input/datasets/phanvanhai/csi-room-02-0707"
-FOLDS     = [0]          # fold cross-user 0..4; [0, 1, 2, 3, 4] để chạy cả 5 fold (mỗi fold một run)
+DATA_PATHS = {
+    'sshar_esp': '/kaggle/input/datasets/phanvanhai/cmr-har-room2',
+    'ut_har':    '/kaggle/input/datasets/phanvanhai/ut-har/UT_HAR',   # chỉ để đồng bộ, cell này không dùng
+}
+FOLDS    = [0]          # fold cross-user 0..4; [0, 1, 2, 3, 4] để chạy cả 5 fold (mỗi fold một run)
 FILTERS   = "none"       # "none" (mặc định) | "lowpass hamming kalman"
 NORMALIZE = "minmax"     # "minmax" (mặc định) | "zscore_sample" | "none"
 
@@ -30,8 +33,8 @@ else:
 
 # ===================== DỮ LIỆU =====================
 # DATA = thư mục CHỨA room_02 (tự dò, kể cả khi có lớp sshar_amp_interp/ ở giữa)
-hits = glob.glob(f"{DATASET_DIR}/**/room_02/esp/rx_00", recursive=True)
-assert hits, f"Không thấy room_02/esp/rx_00 trong {DATASET_DIR}"
+hits = glob.glob(f"{DATA_PATHS['sshar_esp']}/**/room_02/esp/rx_00", recursive=True)
+assert hits, f"Không thấy room_02/esp/rx_00 trong {DATA_PATHS['sshar_esp']}"
 DATA = hits[0].rsplit('/room_02', 1)[0]
 print(f"DATA = {DATA}\nVARIANT = {VARIANT}\nFOLDS = {FOLDS}")
 

@@ -11,7 +11,7 @@ Cell đầy đủ để dán vào Kaggle (AMCS-TCN): [../kaggle.txt](../kaggle.t
 
 | Biến | Giá trị | Ý nghĩa |
 |---|---|---|
-| `DATASET_DIR` | đường dẫn dataset trên Kaggle | cell tự dò thư mục chứa `room_02` |
+| `DATA_PATHS` | dict `{'sshar_esp': ..., 'ut_har': ...}` đường dẫn dataset trên Kaggle | chỉ dùng `DATA_PATHS['sshar_esp']` (cell tự dò thư mục chứa `room_02` bên dưới); `ut_har` để đồng bộ với các repo khác |
 | `FOLDS` | danh sách fold, vd. `[0]` hoặc `[0, 1, 2, 3, 4]` | fold cross-user (mục 3); mỗi fold là một run |
 | `FILTERS` | `"none"` hoặc tên bộ lọc | tiền xử lý riêng của mô hình; mô hình nào không có thì bỏ |
 | `NORMALIZE` | `"minmax"` (mặc định) \| `"zscore_sample"` \| `"none"` | chuẩn hoá riêng của mô hình; mô hình nào không có thì bỏ |
