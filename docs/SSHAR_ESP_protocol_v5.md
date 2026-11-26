@@ -38,10 +38,8 @@ Cách chia theo lần lặp (`--split repeat`) đã bỏ.
 
 Bộ dữ liệu local `CodeForPaper/benchmark/data/sshar_amp_interp` có cả `room_01` (người 01..10, gồm cả
 05..08 không thuộc protocol). Nếu đọc cả hai phòng, người 05..08 sẽ bị xếp vào train và số mẫu sai
-(8960 / 2560 / 1280). AMCS-TCN chỉ đọc các phòng trong `fmt_kwargs['rooms'] = ['room_02']` và báo lỗi
-nếu gặp người ngoài danh sách 10 người, nên `--data_path` trỏ thẳng vào `sshar_amp_interp` cũng được.
-Mô hình khác không có bộ lọc phòng thì tạo một thư mục chỉ chứa `room_02` (vd. junction
-`mklink /J <thư mục mới>\room_02 <...>\sshar_amp_interp\room_02`). Trên Kaggle, dataset chỉ có `room_02`.
+(8960 / 2560 / 1280). AMCS-TCN nhận `--data_path` là **thư mục một phòng** (chứa `esp/rx_00..02`, ở local là
+`sshar_amp_interp/room_02`) nên không đọc nhầm `room_01`; đưa thư mục cha thì tự tìm thư mục chứa `esp/`.
 
 ## 2. Chia train / val / test: cross-user 5-fold, 6:2:2
 
@@ -170,7 +168,7 @@ thật hoặc `subject`/`file` của hai mô hình lệch nhau ở cùng vị tr
 
 Trạng thái của AMCS-TCN (nhánh `sshar_esp_v5`):
 
-- [x] Chỉ đọc `room_02`; đủ 3 receiver cho mỗi bản ghi (thiếu file ở receiver nào thì báo lỗi)
+- [x] Chỉ đọc `room_02` (`--data_path` = thư mục phòng); đủ 3 receiver cho mỗi bản ghi (thiếu file ở receiver nào thì báo lỗi)
 - [x] Chia theo mục 2; fold 0..4 chọn bằng `--user_case`; số mẫu 3840 / 1280 / 1280 (đã kiểm tra cả 5 fold trên dữ liệu local)
 - [x] 7 lớp theo `SSHAR_LABEL_MAP`; `class_weights: None`
 - [x] Batch 32, 100 epoch đủ (patience mặc định 0), Adam lr 0.001, seed 42

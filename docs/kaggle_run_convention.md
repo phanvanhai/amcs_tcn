@@ -11,7 +11,7 @@ Cell đầy đủ để dán vào Kaggle (AMCS-TCN): [../kaggle.txt](../kaggle.t
 
 | Biến | Giá trị | Ý nghĩa |
 |---|---|---|
-| `DATA_PATHS` | dict `{'sshar_esp': ..., 'ut_har': ...}` đường dẫn dataset trên Kaggle | chỉ dùng `DATA_PATHS['sshar_esp']` (cell tự dò thư mục chứa `room_02` bên dưới); `ut_har` để đồng bộ với các repo khác |
+| `DATA_PATHS` | dict `{'sshar_esp': ..., 'ut_har': ...}` đường dẫn dataset trên Kaggle | chỉ dùng `DATA_PATHS['sshar_esp']`: thư mục một phòng (chứa `esp/rx_00..02`; nếu `esp/` nằm sâu hơn thì tự tìm); `ut_har` để đồng bộ với các repo khác |
 | `FOLDS` | danh sách fold, vd. `[0]` hoặc `[0, 1, 2, 3, 4]` | fold cross-user (mục 3); mỗi fold là một run |
 | `FILTERS` | `"none"` hoặc tên bộ lọc | tiền xử lý riêng của mô hình; mô hình nào không có thì bỏ |
 | `NORMALIZE` | `"minmax"` (mặc định) \| `"zscore_sample"` \| `"none"` | chuẩn hoá riêng của mô hình; mô hình nào không có thì bỏ |
@@ -59,7 +59,7 @@ Fold f: test = cặp f, val = cặp (f + 1) mod 5, train = 6 người còn lại
 
 | Tham số | Giá trị | Ghi chú |
 |---|---|---|
-| `--data_path` | thư mục chứa `room_02` | chỉ đọc `room_02`, kể cả khi thư mục có `room_01` |
+| `--data_path` | thư mục một phòng (chứa `esp/rx_00..02`) | đưa thư mục cha cũng được: tự tìm thư mục chứa `esp/` |
 | `--user_case` | `0`..`4` | fold, mặc định `0` |
 | `--results_dir` | thư mục gốc kết quả | trên Kaggle dùng `results` |
 | `--run_name` | tên run (mục 2) | bỏ trống thì script tự đặt theo mục 2 |
@@ -96,7 +96,7 @@ python summarize_folds.py --root <thư mục> --variants amcs_tcn full --out fol
 Trong log, kiểm tra hai dòng sau trước khi để chạy tiếp (AMCS-TCN; mô hình khác nên in thông tin tương đương):
 
 ```
-👥 Split user fold 0 | rooms: room_02 | train: 01, 03, 04, 09, 11, 12 | val: 02, 10 | test: 13, 14
+👥 Split user fold 0 | train: 01, 03, 04, 09, 11, 12 | val: 02, 10 | test: 13, 14
 📦 sizes: {'train': 3840, 'val': 1280, 'test': 1280} | ...
 ```
 

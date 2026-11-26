@@ -32,10 +32,8 @@ else:
 !pip install -q -r requirements.txt
 
 # ===================== DỮ LIỆU =====================
-# DATA = thư mục CHỨA room_02 (tự dò, kể cả khi có lớp sshar_amp_interp/ ở giữa)
-hits = glob.glob(f"{DATA_PATHS['sshar_esp']}/**/room_02/esp/rx_00", recursive=True)
-assert hits, f"Không thấy room_02/esp/rx_00 trong {DATA_PATHS['sshar_esp']}"
-DATA = hits[0].rsplit('/room_02', 1)[0]
+# Thư mục một phòng (chứa esp/rx_00..02); nếu esp/ nằm sâu hơn, run_all.py tự tìm bên dưới
+DATA = DATA_PATHS['sshar_esp']
 print(f"DATA = {DATA}\nVARIANT = {VARIANT}\nFOLDS = {FOLDS}")
 
 # ===================== TRAIN -> CHỌN CHECKPOINT THEO VAL -> TEST (từng fold) =====================

@@ -8,8 +8,9 @@ Two on-disk formats (config: DATASETS[...]['format']):
     (UT-HAR verified antenna-major: adjacent-column correlation breaks exactly at 29|30 and 59|60.)
 
 'sshar' (SSHAR ESP, one .npy per receiver per recording), protocol docs/SSHAR_ESP_protocol_v5.md:
-    <data_path>/room_XX/<device>/rx_YY/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy -> (ant, sub, T)
-    Only the rooms in `rooms` are read (v5: room_02). The receivers in `rx_list` are stacked into
+    <data_path>/<device>/rx_YY/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy -> (ant, sub, T)
+    data_path = one room folder (config.build_config finds the folder holding <device>/ below the
+    given path). The receivers in `rx_list` are stacked into
     rx * ant streams (ESP32: 3 rx x 1 ant = 3 streams, 56 subcarriers). Labels: `labels` maps the act id
     in the file name to a class (v5: 7 classes, act05 and act08 -> 'static').
     Split: cross-user 5-fold, 6:2:2. The 10 subjects form 5 fixed pairs (SSHAR_USER_PAIRS); fold f:
@@ -95,9 +96,6 @@ def sshar_user_folds(fold=0):
 
 
 def sshar_user_split_of(subject_id, fold=0):
-    if subject_id not in SSHAR_ALL_SUBJECTS:
-        raise ValueError(f"subject {subject_id} is not one of the protocol subjects {SSHAR_ALL_SUBJECTS} "
-                         f"(wrong room? only room_02 belongs to the protocol)")
     _, val, test = sshar_user_folds(fold)
     return 'test' if subject_id in test else 'val' if subject_id in val else 'train'
 
@@ -112,38 +110,35 @@ def _label_map(labels):
 _index_cache = {}
 
 
-def _sshar_index(data_path, device, rx_list, labels, rooms, user_case=0):
+def _sshar_index(data_path, device, rx_list, labels, user_case=0):
     """[(split, label_idx, [file per rx], subject_id)] for every recording present in all receivers.
 
-    Order: room, subject folder, file name (rx_00), all ascending. Built once per argument set;
+    Order: subject folder, then file name (rx_00), ascending. Built once per argument set;
     existence is checked with one directory listing per (receiver, subject) instead of one stat per
     file (much faster on network file systems).
     """
     sshar_user_folds(user_case)  # kiểm tra số fold
-    key = _key(os.path.abspath(data_path), device, rx_list, labels, rooms, user_case)
+    key = _key(os.path.abspath(data_path), device, rx_list, labels, user_case)
     if key in _index_cache:
         return _index_cache[key]
-    root, label_map, index = Path(data_path), _label_map(labels), []
-    missing_rooms = [r for r in rooms if not (root / r / device / rx_list[0]).is_dir()]
-    if missing_rooms:
-        raise FileNotFoundError(f"{missing_rooms} not found under {data_path} "
-                                f"(expected <data_path>/<room>/{device}/{rx_list[0]}/)")
-    for room in (root / r for r in sorted(rooms)):
-        first = room / device / rx_list[0]
-        for subject in sorted(p.name for p in first.iterdir() if p.is_dir() and p.name.startswith('subject')):
-            listing = {rx: set(os.listdir(room / device / rx / subject))
-                       if (room / device / rx / subject).is_dir() else set() for rx in rx_list}
-            for name in sorted(n for n in listing[rx_list[0]] if n.endswith('.npy')):
-                m = SSHAR_PATTERN.search(name)
-                if m is None or int(m.group(1)) not in label_map:
-                    continue
-                act = int(m.group(1))
-                missing = [rx for rx in rx_list if name not in listing[rx]]
-                if missing:
-                    raise FileNotFoundError(f"{name} missing in {missing} ({room.name}/{subject})")
-                files = [room / device / rx / subject / name for rx in rx_list]
-                sid = int(subject.split('_')[1])
-                index.append((sshar_user_split_of(sid, user_case), label_map[act], files, sid))
+    room, label_map, index = Path(data_path), _label_map(labels), []
+    first = room / device / rx_list[0]
+    if not first.is_dir():
+        raise FileNotFoundError(f"{first} not found (data_path must contain {device}/{rx_list[0]}/)")
+    for subject in sorted(p.name for p in first.iterdir() if p.is_dir() and p.name.startswith('subject')):
+        listing = {rx: set(os.listdir(room / device / rx / subject))
+                   if (room / device / rx / subject).is_dir() else set() for rx in rx_list}
+        for name in sorted(n for n in listing[rx_list[0]] if n.endswith('.npy')):
+            m = SSHAR_PATTERN.search(name)
+            if m is None or int(m.group(1)) not in label_map:
+                continue
+            act = int(m.group(1))
+            missing = [rx for rx in rx_list if name not in listing[rx]]
+            if missing:
+                raise FileNotFoundError(f"{name} missing in {missing} ({room.name}/{subject})")
+            files = [room / device / rx / subject / name for rx in rx_list]
+            sid = int(subject.split('_')[1])
+            index.append((sshar_user_split_of(sid, user_case), label_map[act], files, sid))
     if not index:
         raise FileNotFoundError(f"No SSHAR files for device={device!r}, rx={rx_list}, labels={labels} "
                                 f"under {data_path}")
@@ -151,24 +146,24 @@ def _sshar_index(data_path, device, rx_list, labels, rooms, user_case=0):
     return index
 
 
-def sshar_split_subjects(data_path, device, rx_list, labels, rooms, user_case=0):
+def sshar_split_subjects(data_path, device, rx_list, labels, user_case=0):
     """{split: sorted subject folder names} for logging / reports."""
     out = {}
-    for split, _, files, _ in _sshar_index(data_path, device, rx_list, labels, rooms, user_case):
+    for split, _, files, _ in _sshar_index(data_path, device, rx_list, labels, user_case):
         out.setdefault(split, set()).add(files[0].parent.name)
     return {k: sorted(v) for k, v in sorted(out.items())}
 
 
-def sshar_meta(data_path, split, device, rx_list, labels, rooms, user_case=0):
+def sshar_meta(data_path, split, device, rx_list, labels, user_case=0):
     """[(subject_id, file name)] of `split`, in the same order as the loaded samples."""
     return [(sid, files[0].name) for s, _, files, sid in
-            _sshar_index(data_path, device, rx_list, labels, rooms, user_case) if s == split]
+            _sshar_index(data_path, device, rx_list, labels, user_case) if s == split]
 
 
-def _load_sshar(data_path, split, antennas, subcarriers, device, rx_list, labels, rooms, user_case=0):
+def _load_sshar(data_path, split, antennas, subcarriers, device, rx_list, labels, user_case=0):
     cache = None
     if CACHE_DIR:
-        h = hashlib.md5(_key(os.path.abspath(data_path), split, device, rx_list, labels, rooms,
+        h = hashlib.md5(_key(os.path.abspath(data_path), split, device, rx_list, labels,
                              user_case, SSHAR_SPLIT_VERSION).encode()).hexdigest()[:12]
         cache = os.path.join(CACHE_DIR, f'sshar_{device}_{split}_{h}')
         if os.path.isfile(cache + '_y.npy'):
@@ -177,7 +172,7 @@ def _load_sshar(data_path, split, antennas, subcarriers, device, rx_list, labels
             return x, y
 
     t0 = time.time()
-    items = [(lab, files) for s, lab, files, _ in _sshar_index(data_path, device, rx_list, labels, rooms, user_case)
+    items = [(lab, files) for s, lab, files, _ in _sshar_index(data_path, device, rx_list, labels, user_case)
              if s == split]
     if not items:
         raise ValueError(f"SSHAR split {split!r} is empty")

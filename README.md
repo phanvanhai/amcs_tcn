@@ -31,9 +31,11 @@ loader searches `/kaggle/input` automatically. Use `--data_path` to point anywhe
 sshar_amp_interp/room_02/esp/rx_{00,01,02}/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy   # (1, 56, 1000)
 ```
 
+`--data_path` = the room folder (contains `esp/`); a parent folder also works (searched below).
+
 Follows [docs/SSHAR_ESP_protocol_v5.md](docs/SSHAR_ESP_protocol_v5.md) (same protocol as WiFormer v5).
-The 3 ESP32 receivers (1 antenna each) become the 3 AMCS streams: input `(3, 1000, 56)`. Only `room_02`
-is read (10 subjects). 7 classes: act01-04, 06, 07 plus `static` (act05 + act08), no class weights.
+The 3 ESP32 receivers (1 antenna each) become the 3 AMCS streams: input `(3, 1000, 56)`. Room 02,
+10 subjects. 7 classes: act01-04, 06, 07 plus `static` (act05 + act08), no class weights.
 Split: **cross-user 5-fold, 6:2:2** (`--user_case 0..4`): test = subject pair f, val = pair (f + 1) mod 5,
 train = the other 6 subjects -> 3840 / 1280 / 1280. Fold 0: train 01,03,04,09,11,12 / val 02,10 / test 13,14.
 
@@ -75,7 +77,7 @@ SSHAR ESP: paste [kaggle.txt](kaggle.txt) into one Kaggle cell (notebook setting
 
 ```
 python -u run_all.py --dataset SSHAR_ESP --filters none --user_case 0 \
-    --data_path <folder containing room_02> --results_dir results --run_name sshar_esp_user_c0_amcs_tcn
+    --data_path <room folder containing esp/> --results_dir results --run_name sshar_esp_user_c0_amcs_tcn
 ```
 
 ```

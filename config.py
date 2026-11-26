@@ -30,15 +30,15 @@ DATASETS = {
         'checkpoint_tie': 'latest',  # val acc hoà -> lấy epoch muộn hơn (`>=`, như code gốc)
     },
     # SSHAR, thiết bị ESP32, theo docs/SSHAR_ESP_protocol_v5.md (giống WiFormer v5):
-    # room_02/esp/rx_YY/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy, mỗi file (1, 56, 1000) -> mẫu (3, 1000, 56).
+    # data_path = thư mục một phòng: <phòng>/esp/rx_YY/subject_ZZ/amp_actAA_posBB_dirCC_repDD.npy,
+    # mỗi file (1, 56, 1000) -> mẫu (3, 1000, 56). Có thể đưa thư mục cha: tự tìm thư mục chứa esp/.
     # 10 người x 8 hành động x 80 bản ghi = 6400 mẫu, 7 lớp (act05 + act08 = 'static').
     # Cross-user 5-fold 6:2:2 (--user_case = fold 0..4): test = cặp f, val = cặp (f+1) mod 5,
     # train = 6 người còn lại -> 3840 / 1280 / 1280. Fold 0: train 1,3,4,9,11,12 | val 2,10 | test 13,14.
     'SSHAR_ESP': {
         'format': 'sshar',
-        'data_path': str((_ROOT / '../../../CodeForPaper/benchmark/data/sshar_amp_interp').resolve()),
+        'data_path': str((_ROOT / '../../../CodeForPaper/benchmark/data/sshar_amp_interp/room_02').resolve()),
         'fmt_kwargs': {'device': 'esp', 'rx_list': ['rx_00', 'rx_01', 'rx_02'],
-                       'rooms': ['room_02'],          # chỉ room_02 (local còn room_01, bị bỏ qua)
                        'labels': dict(SSHAR_LABEL_MAP),  # act -> lớp 0..6
                        'user_case': 0},               # fold 0..4
         'antennas': 3,          # = số rx x số anten mỗi rx -> 3 luồng MCS
@@ -104,8 +104,7 @@ def _is_data_root(path, fmt, fmt_kwargs):
                 and os.path.isfile(os.path.join(path, 'label', 'y_train.csv')))
     if fmt == 'sshar':
         dev, rx = fmt_kwargs['device'], fmt_kwargs['rx_list'][0]
-        rooms = fmt_kwargs.get('rooms') or [d for d in os.listdir(path) if d.startswith('room')]
-        return all(os.path.isdir(os.path.join(path, d, dev, rx)) for d in rooms) and bool(rooms)
+        return os.path.isdir(os.path.join(path, dev, rx))
     raise ValueError(f"Unknown dataset format {fmt!r}")
 
 
@@ -152,6 +151,12 @@ def build_config(dataset='UT_HAR', **overrides):
             raise FileNotFoundError(f"Data not found at {cfg['data_path']} nor under /kaggle/input. "
                                     f"Pass --data_path <dataset root folder>")
         cfg['data_path'] = found
+    # Đường dẫn đưa vào chưa phải thư mục dữ liệu (vd. SSHAR: thư mục cha của esp/) -> tìm bên dưới
+    if not _is_data_root(cfg['data_path'], cfg['format'], cfg.get('fmt_kwargs', {})):
+        found = find_data_path(cfg['format'], cfg.get('fmt_kwargs'), search_root=cfg['data_path'])
+        if found is None:
+            raise FileNotFoundError(f"No dataset folder for format {cfg['format']!r} under {cfg['data_path']}")
+        cfg['data_path'] = found
     cfg['num_classes'] = len(cfg['class_names'])
     labels = cfg.get('fmt_kwargs', {}).get('labels')
     if labels is not None:
@@ -191,7 +196,9 @@ def dataset_kwargs(cfg):
 
 def add_common_args(parser):
     parser.add_argument('--dataset', default='UT_HAR', choices=list(DATASETS))
-    parser.add_argument('--data_path', default=None, help='override dataset folder (contains data/ and label/)')
+    parser.add_argument('--data_path', default=None,
+                        help='thư mục dataset (UT-HAR: chứa data/ và label/; SSHAR: thư mục phòng chứa esp/, '
+                             'hoặc thư mục cha của nó)')
     parser.add_argument('--epochs', type=int, default=None)
     parser.add_argument('--batch_size', type=int, default=None)
     parser.add_argument('--lr', type=float, default=None)

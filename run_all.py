@@ -303,7 +303,7 @@ def main():
     if config['format'] == 'sshar':
         fk = config['fmt_kwargs']
         subj = sshar_split_subjects(config['data_path'], **fk)
-        config['split_desc'] = (f"user fold {fk['user_case']} | rooms: {', '.join(fk['rooms'])} | "
+        config['split_desc'] = (f"user fold {fk['user_case']} | "
                                 + ' | '.join(f"{k}: {', '.join(s.replace('subject_', '') for s in subj.get(k, []))}"
                                              for k in ('train', 'val', 'test')))
         print(f"👥 Split {config['split_desc']}", flush=True)
