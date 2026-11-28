@@ -88,7 +88,8 @@ def sshar_variant(config, seed):
     if config.get('filters'):
         parts.append('-'.join(config['filters']))
     if config.get('normalize', 'minmax') != st['normalize']:
-        parts.append({'zscore_sample': 'zscore', 'none': 'nonorm'}.get(config['normalize'], config['normalize']))
+        parts.append({'zscore_sample': 'zscore', 'zscore_rx': 'zscore_rx',
+                      'none': 'nonorm'}.get(config['normalize'], config['normalize']))
     for key, tag in (('time_steps', 't'), ('epochs', 'e'), ('batch_size', 'b'), ('lr', 'lr'),
                      ('early_stop_patience', 'p')):
         if config[key] != st[key]:

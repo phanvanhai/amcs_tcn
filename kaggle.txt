@@ -9,7 +9,7 @@ DATA_PATHS = {
 }
 FOLDS    = [0]          # fold cross-user 0..4; [0, 1, 2, 3, 4] để chạy cả 5 fold (mỗi fold một run)
 FILTERS   = "none"       # "none" (mặc định) | "lowpass hamming kalman"
-NORMALIZE = "minmax"     # "minmax" (mặc định) | "zscore_sample" | "none"
+NORMALIZE = "minmax"     # "minmax" (mặc định) | "zscore_sample" | "zscore_rx" (= WiFormer v5) | "none"
 
 # ===================== CODE =====================
 REPO_URL = "https://github.com/phanvanhai/amcs_tcn.git"
@@ -18,7 +18,7 @@ REPO_DIR = "amcs_tcn"
 
 # Tên run giống WiFormer v5: sshar_esp_user_c{fold}_{variant} (variant thêm hậu tố khi lệch thiết lập chuẩn)
 VARIANT = ("amcs_tcn" + ("" if FILTERS == "none" else "_" + FILTERS.replace(" ", "-"))
-           + {"minmax": "", "zscore_sample": "_zscore", "none": "_nonorm"}[NORMALIZE])
+           + {"minmax": "", "zscore_sample": "_zscore", "zscore_rx": "_zscore_rx", "none": "_nonorm"}[NORMALIZE])
 
 import os, glob
 %cd /kaggle/working

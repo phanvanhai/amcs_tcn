@@ -14,7 +14,7 @@ Cell đầy đủ để dán vào Kaggle (AMCS-TCN): [../kaggle.txt](../kaggle.t
 | `DATA_PATHS` | dict `{'sshar_esp': ..., 'ut_har': ...}` đường dẫn dataset trên Kaggle | chỉ dùng `DATA_PATHS['sshar_esp']`: thư mục một phòng (chứa `esp/rx_00..02`; nếu `esp/` nằm sâu hơn thì tự tìm); `ut_har` để đồng bộ với các repo khác |
 | `FOLDS` | danh sách fold, vd. `[0]` hoặc `[0, 1, 2, 3, 4]` | fold cross-user (mục 3); mỗi fold là một run |
 | `FILTERS` | `"none"` hoặc tên bộ lọc | tiền xử lý riêng của mô hình; mô hình nào không có thì bỏ |
-| `NORMALIZE` | `"minmax"` (mặc định) \| `"zscore_sample"` \| `"none"` | chuẩn hoá riêng của mô hình; mô hình nào không có thì bỏ |
+| `NORMALIZE` | `"minmax"` (mặc định) \| `"zscore_sample"` \| `"zscore_rx"` (= WiFormer v5) \| `"none"` | chuẩn hoá riêng của mô hình; mô hình nào không có thì bỏ. Khác biệt giữa các chế độ: `docs/normalization_note.md` |
 
 Thiết lập cố định, **không đổi trong cell**: chia 6:2:2 theo người, 7 lớp, batch 32, 100 epoch chạy
 đủ (không dừng sớm), Adam, LR theo bài gốc, chọn checkpoint theo val accuracy (hoà thì giữ epoch sớm
@@ -35,7 +35,7 @@ sshar_esp_user_c{fold}_{variant}
 | Thiết lập khác chuẩn | Hậu tố | Ví dụ |
 |---|---|---|
 | có bộ lọc | `_<các bộ lọc nối bằng ->` | `amcs_tcn_lowpass-hamming-kalman` |
-| `--normalize zscore_sample` / `none` | `_zscore` / `_nonorm` | `amcs_tcn_zscore` |
+| `--normalize zscore_sample` / `zscore_rx` / `none` | `_zscore` / `_zscore_rx` / `_nonorm` | `amcs_tcn_zscore_rx` |
 | `--time_steps N`, `--epochs N`, `--batch_size N`, `--lr X`, `--patience N` | `_tN`, `_eN`, `_bN`, `_lrX`, `_pN` | `amcs_tcn_b16` |
 | seed khác 42 | `_sN` | `amcs_tcn_s3407` |
 

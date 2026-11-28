@@ -88,8 +88,11 @@ PREPROCESS = {
     },
     # Chuẩn hoá sau khi lọc (repo gốc không có data loader, bài báo không nhắc chuẩn hoá):
     #   'minmax'        : min/max toàn cục của tập train (mặc định, tự thêm; giữ mức biên độ tuyệt đối)
-    #   'zscore_sample' : z-score theo từng mẫu, từng (rx, subcarrier), trên trục thời gian, giống
-    #                     CSI-WiFormer: (x - mean_T) / (std_T + 1e-6); bỏ mức biên độ tuyệt đối
+    #   'zscore_sample' : z-score theo từng mẫu, từng (rx, subcarrier), trên trục thời gian:
+    #                     (x - mean_T) / (std_T + 1e-6), mỗi subcarrier một std; bỏ mức biên độ tuyệt đối
+    #   'zscore_rx'     : giống hệt WiFormer v5: trừ mean_T theo (rx, subcarrier), chia MỘT std cho mỗi
+    #                     (mẫu, rx) tính trên mọi subcarrier và thời gian (giữ độ mạnh tương đối giữa
+    #                     các subcarrier); xem docs/normalization_note.md
     #   'none'          : giữ giá trị thô
     # Lưu ý noise_std (jitter khi train) là độ lớn tuyệt đối nên mạnh/yếu tương đối khác nhau theo
     # cách chuẩn hoá (vd. 'none' trên UT-HAR thô std ~5.9: jitter 0.02 rất yếu).
@@ -214,7 +217,8 @@ def add_common_args(parser):
     parser.add_argument('--filters', nargs='+', default=None,
                         choices=['lowpass', 'hamming', 'kalman', 'none'],
                         help="bộ lọc tiền xử lý (mặc định theo config.PREPROCESS); 'none' = dữ liệu thô")
-    parser.add_argument('--normalize', default=None, choices=['minmax', 'zscore_sample', 'none'],
+    parser.add_argument('--normalize', default=None, choices=['minmax', 'zscore_sample', 'zscore_rx', 'none'],
                         help="chuẩn hoá sau lọc (mặc định minmax); zscore_sample = z-score theo từng mẫu, "
-                             "từng subcarrier trên trục thời gian (giống WiFormer); none = không chuẩn hoá")
+                             "từng subcarrier trên trục thời gian; zscore_rx = giống hệt WiFormer v5 (trừ "
+                             "mean theo (rx, sub), chia một std cho mỗi (mẫu, rx)); none = không chuẩn hoá")
     return parser

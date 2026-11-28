@@ -23,8 +23,11 @@ raw rate) -> optional time downsampling (mean over blocks of raw_T // time_steps
 optional scaling. normalize='minmax' uses the TRAIN split's global min/max (computed after the steps
 above) for every split (SenseFi normalizes each split with its own statistics, which leaks test info);
 normalize='zscore_sample' standardizes every (sample, stream, subcarrier) series over time,
-(x - mean_T) / (std_T + 1e-6) with the unbiased std, exactly as CSI-WiFormer (no dataset statistics,
-removes the absolute amplitude level); normalize='none' feeds the values as-is.
+(x - mean_T) / (std_T + 1e-6) with the unbiased std (one std per subcarrier: every subcarrier ends up
+with the same scale); normalize='zscore_rx' is the WiFormer v5 normalization: minus mean_T per
+(sample, stream, subcarrier), divided by ONE unbiased std per (sample, stream) computed over all
+subcarriers and time (keeps the relative strength of the subcarriers). Neither uses dataset
+statistics; both remove the absolute amplitude level. normalize='none' feeds the values as-is.
 """
 import hashlib
 import json
@@ -246,11 +249,12 @@ def _load_processed(data_path, split, fmt, antennas, subcarriers, fmt_kwargs, ti
     return _cache[key]
 
 
-NORMALIZE_MODES = ('minmax', 'zscore_sample', 'none')
+NORMALIZE_MODES = ('minmax', 'zscore_sample', 'zscore_rx', 'none')
 
 
 def zscore_per_sample(x, eps=1e-6, chunk=256):
-    """WiFormer normalization on x (N, A, T, S): per sample and per (stream, subcarrier), over time T.
+    """z-score on x (N, A, T, S) per sample and per (stream, subcarrier), over time T (one std per
+    subcarrier; NOT the WiFormer normalization, see zscore_per_rx).
 
     torch equivalent: (x - x.mean(dim=2, keepdim=True)) / (x.std(dim=2, keepdim=True) + 1e-6)
     (torch.std is unbiased -> ddof=1). Computed in float64 over chunks of samples to bound memory.
@@ -259,6 +263,25 @@ def zscore_per_sample(x, eps=1e-6, chunk=256):
     for i in range(0, len(x), chunk):
         c = x[i:i + chunk].astype(np.float64)
         out[i:i + chunk] = (c - c.mean(axis=2, keepdims=True)) / (c.std(axis=2, ddof=1, keepdims=True) + eps)
+    return out
+
+
+def zscore_per_rx(x, eps=1e-6, chunk=256):
+    """WiFormer v5 normalization (models/wiformer_v5.py, WiFormerV5.preprocess) on x (N, A, T, S):
+    minus the time mean of every (sample, stream, subcarrier), then divided by ONE std per
+    (sample, stream) over all subcarriers and time, so the relative strength of the subcarriers is kept.
+    On SSHAR ESP a stream is one receiver (1 antenna per RX).
+
+    torch equivalent (WiFormer, x as (B, R, S, T)):
+        x = x - x.mean(dim=-1, keepdim=True)
+        x = x / (x.flatten(2).std(dim=-1).view(B, R, 1, 1) + 1e-6)     # unbiased std, ddof=1
+    Computed in float64 over chunks of samples to bound memory.
+    """
+    out = np.empty(x.shape, dtype=np.float32)
+    for i in range(0, len(x), chunk):
+        c = x[i:i + chunk].astype(np.float64)
+        c = c - c.mean(axis=2, keepdims=True)
+        out[i:i + chunk] = c / (c.std(axis=(2, 3), ddof=1, keepdims=True) + eps)
     return out
 
 
@@ -279,6 +302,8 @@ class CSIDataset(Dataset):
             x = (x - x_min) / (x_max - x_min)
         elif normalize == 'zscore_sample':
             x = zscore_per_sample(x)
+        elif normalize == 'zscore_rx':
+            x = zscore_per_rx(x)
 
         self.x = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32))
         self.y = torch.from_numpy(y)
