@@ -118,7 +118,7 @@ Sở thích khác:
 - Không có thư mục `datasets/` (loader), dữ liệu đọc từ `processed_csi` đã xử lý offline → **bước lọc và
   chuẩn hoá (nếu có) của tác giả không được công bố**. `readme文件.txt` rỗng. `滤波算法.py` không liên quan
   (lọc EMA + Kalman cho cảm biến chất lượng nước giả lập).
-- Hệ quả: mọi lựa chọn chuẩn hoá (`minmax`, `zscore_sample`) đều là của mình, không có lựa chọn nào "đúng như
+- Hệ quả: mọi lựa chọn chuẩn hoá (`minmax`, `zscore_sample`, `zscore_rx`) đều là của mình, không có lựa chọn nào "đúng như
   tác giả". Câu gợi ý cho báo cáo:
 
   > Repo gốc không công bố data loader và bước tiền xử lý (dữ liệu được nạp từ thư mục `processed_csi` đã xử
@@ -178,7 +178,7 @@ chỉnh để chỉ dùng thống kê tập train". Nếu cần so số liệu t
   subcarrier. Hậu tố tên run `_zscore_rx`. Đã kiểm tra bằng số: khớp `WiFormerV5.preprocess` (sai khác ≤ 1e-6).
 - `none`: giá trị thô. Lưu ý jitter 0.02 là tuyệt đối nên gần như vô tác dụng trên dữ liệu thô (UT-HAR std
   ~5.9; SSHAR biên độ ~1–57).
-- Trên Kaggle chọn bằng `NORMALIZE`; tên run thêm `_zscore` / `_nonorm`.
+- Trên Kaggle chọn bằng `NORMALIZE`; tên run thêm `_zscore` / `_zscore_rx` / `_nonorm`.
 
 ## 6. Bộ lọc (tự triển khai)
 
@@ -242,7 +242,7 @@ của `PREPROCESS` vẫn là cả ba bộ lọc, nên khi chạy UT-HAR "không 
   accuracy 7 lớp, F1 macro 7 lớp. Báo mean ± std (ddof=1) qua 5 fold; so sánh mô hình bằng McNemar trên dự
   đoán gộp.
 - **Tên run giống WiFormer**: `sshar_esp_user_c{fold}_{variant}`; variant = `amcs_tcn` + hậu tố khi lệch
-  chuẩn (`_<bộ lọc nối bằng ->`, `_zscore`, `_nonorm`, `_tN`, `_eN`, `_bN`, `_lrX`, `_pN`, `_sN`).
+  chuẩn (`_<bộ lọc nối bằng ->`, `_zscore`, `_zscore_rx`, `_nonorm`, `_tN`, `_eN`, `_bN`, `_lrX`, `_pN`, `_sN`).
 - **Kết quả** (mỗi run một thư mục phẳng): `summary.txt`, `summary.csv`, `config.json`, `environment.json`,
   `best.pth`, `history.csv`, `curve.png`, `test/` (`predictions.csv` với cột
   `sample,true,pred,subject,file,correct,p_*`, `metrics.json`, confusion matrix...), `val/` (cùng file).
@@ -257,7 +257,7 @@ của `PREPROCESS` vẫn là cả ba bộ lọc, nên khi chạy UT-HAR "không 
 python -u run_all.py --dataset SSHAR_ESP --filters none --normalize minmax --user_case 0 \
     --data_path <thư mục phòng chứa esp/> --results_dir results --run_name sshar_esp_user_c0_amcs_tcn
 # gộp 5 fold (+ McNemar nếu nhiều variant)
-python summarize_folds.py --root results/v2 --variants amcs_tcn amcs_tcn_zscore [full]
+python summarize_folds.py --root results/v2 --variants amcs_tcn amcs_tcn_zscore amcs_tcn_zscore_rx [full]
 ```
 
 Trên Kaggle: dán `kaggle.txt` vào một cell, chỉ sửa `DATA_PATHS`, `FOLDS`, `FILTERS`, `NORMALIZE`.
@@ -342,9 +342,10 @@ lý do thêm `zscore_sample`.
 ## 12. Việc còn mở / bước tiếp theo đề xuất
 
 1. So với WiFormer v5: đặt kết quả WiFormer (thư mục `sshar_esp_user_c{fold}_full`) cùng gốc với
-   `results/v2` rồi `python summarize_folds.py --root <gốc chung> --variants amcs_tcn amcs_tcn_zscore full`.
-2. (Tuỳ chọn) Ablation lọc trên v5: `FILTERS = "lowpass hamming kalman"`, `NORMALIZE = "zscore_sample"` →
-   variant `amcs_tcn_lowpass-hamming-kalman_zscore`; ~9 giờ cho 5 fold.
+   `results/v2` rồi `python summarize_folds.py --root <gốc chung> --variants amcs_tcn amcs_tcn_zscore amcs_tcn_zscore_rx full`
+   (`amcs_tcn_zscore_rx` là variant so sánh công bằng với WiFormer: cùng chuẩn hoá).
+2. (Tuỳ chọn) Ablation lọc trên v5: `FILTERS = "lowpass hamming kalman"`, `NORMALIZE = "zscore_rx"` →
+   variant `amcs_tcn_lowpass-hamming-kalman_zscore_rx` (cùng nền chuẩn hoá với WiFormer); ~9 giờ cho 5 fold.
 3. (Tuỳ chọn) UT-HAR với `--normalize none` và `zscore_sample` (5 seed) để có bảng chuẩn hoá đầy đủ.
 4. (Tuỳ chọn) Nhiều seed trên SSHAR: mỗi seed là một run riêng (`--seeds 3407` → hậu tố `_s3407`).
 5. `kaggle.txt` ghi `DATA_PATHS['sshar_esp']` không có `/room_02` ở cuối; người dùng đang dùng đường dẫn có
