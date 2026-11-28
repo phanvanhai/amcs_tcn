@@ -2,7 +2,7 @@
 
 Tài liệu này dành cho một phiên Claude khác tiếp tục công việc. Nó tóm tắt mục tiêu, cấu trúc repo, các
 quyết định triển khai (và lý do), protocol đánh giá, kết quả đã có, nhận xét và các việc còn mở.
-Cập nhật lần cuối: 2026-11-28, nhánh `sshar_esp_v5` (commit `dbf5285` trở về sau).
+Cập nhật lần cuối: 2026-11-29, nhánh `sshar_esp_v5`.
 
 ---
 
@@ -283,14 +283,19 @@ Trên Kaggle: dán `kaggle.txt` vào một cell, chỉ sửa `DATA_PATHS`, `FOLD
 
 ### 9.2 SSHAR ESP, protocol v5 (`results/v2/`, 5 fold, seed 42, không lọc)
 
-| Fold | Test | minmax acc6 | zscore acc6 | minmax acc7 | zscore acc7 | minmax F1 | zscore F1 |
-|---|---|---|---|---|---|---|---|
-| 0 | 13, 14 | 45.94 | 68.33 | 44.92 | 75.94 | 45.00 | 72.64 |
-| 1 | 02, 10 | 52.50 | 72.08 | 64.30 | 78.83 | 56.56 | 75.53 |
-| 2 | 03, 11 | 50.10 | 72.19 | 55.55 | 78.98 | 51.21 | 76.14 |
-| 3 | 01, 09 | 60.94 | 71.56 | 66.56 | 78.67 | 64.24 | 75.20 |
-| 4 | 04, 12 | 53.85 | 67.19 | 60.70 | 75.08 | 58.67 | 71.12 |
-| **Mean ± std** | | **52.67 ± 5.52** | **70.27 ± 2.34** | 58.41 ± 8.61 | **77.50 ± 1.85** | 55.13 ± 7.34 | **74.12 ± 2.15** |
+Ba cách chuẩn hoá của AMCS-TCN (`zscore` = `zscore_sample`, mỗi subcarrier một std; `zscore_rx` = giống hệt
+WiFormer v5, một std cho mỗi (mẫu, RX)). Thước đo chính: accuracy 6 hành động (acc6).
+
+| Fold | Test | minmax acc6 | zscore acc6 | **zscore_rx acc6** | minmax acc7 | zscore acc7 | zscore_rx acc7 | minmax F1 | zscore F1 | zscore_rx F1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 13, 14 | 45.94 | 68.33 | 70.31 | 44.92 | 75.94 | 77.58 | 45.00 | 72.64 | 74.73 |
+| 1 | 02, 10 | 52.50 | 72.08 | 72.92 | 64.30 | 78.83 | 79.61 | 56.56 | 75.53 | 76.25 |
+| 2 | 03, 11 | 50.10 | 72.19 | 76.77 | 55.55 | 78.98 | 82.58 | 51.21 | 76.14 | 80.08 |
+| 3 | 01, 09 | 60.94 | 71.56 | 81.56 | 66.56 | 78.67 | 86.17 | 64.24 | 75.20 | 83.93 |
+| 4 | 04, 12 | 53.85 | 67.19 | 67.60 | 60.70 | 75.08 | 75.39 | 58.67 | 71.12 | 71.14 |
+| **Mean ± std** | | 52.67 ± 5.52 | 70.27 ± 2.34 | **73.83 ± 5.49** | 58.41 ± 8.61 | 77.50 ± 1.85 | **80.27 ± 4.23** | 55.13 ± 7.34 | 74.12 ± 2.15 | **77.23 ± 4.93** |
+
+**minmax so với zscore (`zscore_sample`):**
 
 - McNemar (4800 mẫu hành động gộp): b = 694 (chỉ minmax đúng), c = 1539 (chỉ zscore đúng), **p ≈ 4e-73**;
   7 lớp p ≈ 4e-130. zscore thắng ở mọi fold.
@@ -306,6 +311,40 @@ Trên Kaggle: dán `kaggle.txt` vào một cell, chỉ sửa `DATA_PATHS`, `FOLD
   - zscore: run→walk 259, stand↔sit 155 mỗi chiều, walk→run 153, fall→sit 152.
 - Mỗi fold ~6300 s trên T4.
 
+**zscore_rx (cùng chuẩn hoá với WiFormer v5):**
+
+- McNemar `zscore_sample` vs `zscore_rx` (4800 mẫu hành động): b = 486, c = 657, **p ≈ 5e-7** (7 lớp p ≈ 2e-7).
+  `minmax` vs `zscore_rx`: b = 567, c = 1583, p ≈ 2e-110.
+- Best epoch / val acc6 / test acc6: (75, 78.9, 70.3), (36, 80.5, 72.9), (91, 81.6, 76.8), (70, 70.1, 81.6),
+  (46, 70.7, 67.6). Val–test lệch tới 11.5 điểm (fold 3), best epoch rải từ 36 đến 91.
+- Acc6 theo người: 01 90.8, 02 87.1, 03 76.0, 04 59.8, 09 72.3, 10 58.8, 11 77.5, 12 75.4, 13 75.4, 14 65.2.
+- Recall theo lớp: sit 63.7, stand 61.0, pick 80.8, fall 84.0, walk 82.4, run 71.1, static 99.6.
+
+### 9.2b So với WiFormer v5 (`multiview/cmr_har/results/v5/sshar_esp_user_c{fold}_full`)
+
+| Mô hình | Acc6 | Acc7 | F1 macro | Acc6 từng fold |
+|---|---|---|---|---|
+| AMCS-TCN `minmax` | 52.67 ± 5.52 | 58.41 ± 8.61 | 55.13 ± 7.34 | 45.9 / 52.5 / 50.1 / 60.9 / 53.9 |
+| AMCS-TCN `zscore_sample` | 70.27 ± 2.34 | 77.50 ± 1.85 | 74.12 ± 2.15 | 68.3 / 72.1 / 72.2 / 71.6 / 67.2 |
+| **AMCS-TCN `zscore_rx`** | **73.83 ± 5.49** | **80.27 ± 4.23** | **77.23 ± 4.93** | 70.3 / 72.9 / 76.8 / 81.6 / 67.6 |
+| **WiFormer v5 `full`** | **92.90 ± 1.78** | **94.66 ± 1.30** | **93.79 ± 1.59** | 91.7 / 91.2 / 92.8 / 93.1 / 95.7 |
+
+McNemar so với WiFormer (gộp 4800 mẫu hành động; b = chỉ AMCS đúng, c = chỉ WiFormer đúng):
+
+| So sánh | b | c | p (6 hành động) | p (7 lớp) |
+|---|---|---|---|---|
+| `minmax` vs WiFormer | 97 | 2028 | ≈ 0 | ≈ 0 |
+| `zscore_sample` vs WiFormer | 119 | 1205 | 1.5e-226 | 1.1e-229 |
+| `zscore_rx` vs WiFormer | 133 | 1048 | 8.4e-177 | 2.7e-178 |
+
+- WiFormer thắng `zscore_rx` ở cả 5 fold, cách biệt acc6: 21.4 / 18.2 / 16.0 / 11.6 / 28.1 điểm.
+- Recall theo lớp (AMCS `zscore_rx` → WiFormer): sit 63.7→91.6, stand 61.0→95.1, pick 80.8→98.6,
+  fall 84.0→97.6, walk 82.4→98.2, run 71.1→76.1, static 99.6→99.9.
+- File predictions của WiFormer chỉ có `sample,true,pred,p_*` (không có `subject`/`file`); đã kiểm tra nhãn
+  thật hai bên trùng nhau ở từng vị trí trong cả 5 fold (thứ tự khớp ở mức nhãn, chưa đối chiếu theo tên file).
+- Cách tính: hàm `find_runs`, `metrics`, `mcnemar_exact` của `summarize_folds.py`, đọc hai thư mục gốc riêng
+  (chạy `summarize_folds.py --root multiview` sẽ báo trùng vì `cmr_har/results/v4` cũng có variant `full`).
+
 ### 9.3 Kết quả SSHAR cũ (nhánh `sshar_esp`, không so được với v5)
 
 8 lớp, 7:1:2. Chia theo lần lặp p10: 97.34 (dễ, cùng người ở mọi tập). Cross-user case 0 (train 7 người,
@@ -320,30 +359,40 @@ lý do thêm `zscore_sample`.
 
 1. **Mức biên độ tuyệt đối là lối tắt không khái quát sang người mới.** Với minmax, lỗi có dạng "cả một lớp
    của một người bị gán sang lớp khác" (vd. static→pick_up, run→pick_up ở fold 1, fall→sit_down trên val
-   fold 1). zscore xoá mức biên độ từng mẫu và sửa phần lớn các lỗi này; người yếu được nâng nhiều nhất
-   (khoảng cách tốt nhất–kém nhất từ 42 xuống 26 điểm).
-2. **Với minmax, val không dự báo được test** (fold 0: 76.9 vs 45.9; fold 4: 30.0 vs 53.9), val loss thấp
-   nhất từ epoch 7–15, train acc 92–98% → overfit theo người. Với zscore, val–test sát nhau (0–9 điểm) và best
-   epoch muộn hơn.
-3. **Lỗi còn lại là giữa các cặp chuyển động giống nhau**: run/walk, sit_down/stand_up, fall→sit_down.
-4. **Lọc không có lợi** trên UT-HAR; chưa đánh giá trên v5.
-5. Độ lệch chuẩn hiện là giữa các fold, một seed; chưa đo dao động do seed.
+   fold 1). z-score theo từng mẫu xoá mức biên độ và sửa phần lớn các lỗi này (+17.6 điểm acc6 với
+   `zscore_sample`, +21.2 với `zscore_rx`); người yếu được nâng nhiều nhất.
+2. **`zscore_rx` tốt hơn `zscore_sample`** (+3.6 điểm acc6, p ≈ 5e-7): chia một std chung cho cả 56
+   subcarrier của một RX giữ độ mạnh tương đối giữa các subcarrier, nên mô hình vẫn biết kênh nào nhạy với
+   chuyển động (thay vì khuếch đại subcarrier nhiễu ngang subcarrier tốt). Đổi lại, dao động giữa các fold
+   lớn hơn (std 5.49 so với 2.34).
+3. **Cùng chuẩn hoá, AMCS-TCN vẫn kém WiFormer v5 ~19 điểm acc6** (73.83 so với 92.90, thua ở mọi fold) →
+   khoảng cách đến từ kiến trúc / khả năng khái quát sang người mới. Yếu nhất ở cặp ngược chiều
+   sit_down / stand_up (recall ~61–64 so với 92–95 của WiFormer); `run` khó với cả hai (71 so với 76, đều nhầm
+   sang `walk`).
+4. **Val chưa phải thước chọn checkpoint ổn định khi chia theo người.** Với minmax val không dự báo được test
+   (fold 0: 76.9 vs 45.9; fold 4: 30.0 vs 53.9; val loss thấp nhất ở epoch 7–15, train acc 92–98% → overfit
+   theo người). Với zscore_sample val–test sát hơn (0–9 điểm); với zscore_rx vẫn lệch tới 11.5 điểm, best epoch
+   rải 36–91.
+5. **Người khó**: 04, 10, 14 vẫn chỉ ~59–65% acc6 với `zscore_rx`.
+6. **Lọc không có lợi** trên UT-HAR; chưa đánh giá trên v5.
+7. Độ lệch chuẩn hiện là giữa các fold, một seed; chưa đo dao động do seed.
 
 ## 11. Lưu ý khi viết báo cáo
 
 - Lọc và chuẩn hoá đều **không có trong code gốc**; tham số lọc tự chọn. Phải ghi rõ.
-- `zscore_sample` được chọn sau khi đã thấy kết quả test → báo **cả hai dòng**: `minmax` (tái lập gần bài
-  gốc) và `zscore` (z-score theo từng mẫu, gần với WiFormer). Dòng "cùng chuẩn hoá với WiFormer" phải là
-  `zscore_rx` (chưa chạy, khoảng 9 giờ cho 5 fold).
+- Dòng so sánh chính với WiFormer: **AMCS-TCN `zscore_rx`** (73.83 ± 5.49) vs **WiFormer v5** (92.90 ± 1.78),
+  cùng protocol, cùng chuẩn hoá, cùng thứ tự mẫu test, McNemar p ≈ 8e-177.
+- `minmax` và `zscore_sample` đưa vào phần ablation chuẩn hoá (bỏ mức biên độ tuyệt đối giúp AMCS-TCN +18–21
+  điểm). Các cách chuẩn hoá được thử sau khi đã xem test → báo đủ cả ba dòng, không chỉ dòng tốt nhất.
 - Batch 32 (bài báo 64), split SenseFi (bài báo ngẫu nhiên 80/20), F1 macro (bài báo có thể weighted).
 
 ---
 
 ## 12. Việc còn mở / bước tiếp theo đề xuất
 
-1. So với WiFormer v5: đặt kết quả WiFormer (thư mục `sshar_esp_user_c{fold}_full`) cùng gốc với
-   `results/v2` rồi `python summarize_folds.py --root <gốc chung> --variants amcs_tcn amcs_tcn_zscore amcs_tcn_zscore_rx full`
-   (`amcs_tcn_zscore_rx` là variant so sánh công bằng với WiFormer: cùng chuẩn hoá).
+1. ~~So với WiFormer v5~~: đã làm (mục 9.2b). Muốn chạy lại bằng một lệnh: chép 5 thư mục
+   `cmr_har/results/v5/sshar_esp_user_c{fold}_full` vào cạnh `results/v2` rồi
+   `python summarize_folds.py --root <gốc chung> --variants amcs_tcn amcs_tcn_zscore amcs_tcn_zscore_rx full`.
 2. (Tuỳ chọn) Ablation lọc trên v5: `FILTERS = "lowpass hamming kalman"`, `NORMALIZE = "zscore_rx"` →
    variant `amcs_tcn_lowpass-hamming-kalman_zscore_rx` (cùng nền chuẩn hoá với WiFormer); ~9 giờ cho 5 fold.
 3. (Tuỳ chọn) UT-HAR với `--normalize none` và `zscore_sample` (5 seed) để có bảng chuẩn hoá đầy đủ.
