@@ -281,6 +281,37 @@ Trên Kaggle: dán `kaggle.txt` vào một cell, chỉ sửa `DATA_PATHS`, `FOLD
 - Lọc làm kém đi (p ≈ 0.05) → mặc định không lọc. Chưa chạy `zscore_sample` hay `none` trên UT-HAR (std
   thô ~5.9 nên `none` làm jitter vô tác dụng).
 
+### 9.1b UT-HAR: bỏ mức biên độ (`zscore_rx`) và so với WiFormer v5 mặc định
+
+Run `results/v2/UT_HAR_AMCS_TCN_FC_p10_seed42-3407-1024-2024-0_zscore_rx`: cùng thiết lập UT-HAR của AMCS-TCN
+như dòng minmax (không lọc, StepLR, class weight của tác giả, patience 10, hoà lấy epoch muộn), **chỉ khác
+chuẩn hoá**. WiFormer v5 mặc định: `cmr_har/results/v5/ut_har_official_full` (seed 42, 100 epoch đủ, không class
+weight, warmup 5 epoch). `zscore_rx` trên UT-HAR = đúng chuẩn hoá mặc định của WiFormer v5: cùng nhóm kênh
+(`ut_har: n_rx=3, n_ant=1, n_sub=30`, 90 cột xếp theo anten), còn min-max theo từng mẫu của loader WiFormer
+(`norm_type="minmax"`) là phép affine vô hướng nên bị `preprocess` (`norm="sub"`) triệt tiêu (chỉ khác epsilon).
+
+| Mô hình | Chuẩn hoá | Accuracy | Precision | Recall | F1 macro |
+|---|---|---|---|---|---|
+| AMCS-TCN (5 seed) | `minmax` | **97.36 ± 0.34** | 95.59 ± 0.56 | 96.33 ± 0.27 | **95.88 ± 0.41** |
+| AMCS-TCN (5 seed) | `zscore_rx` | 73.60 ± 0.85 | 65.37 ± 1.42 | 64.45 ± 0.50 | 64.57 ± 1.00 |
+| WiFormer v5 mặc định (seed 42) | `zscore_rx` (`norm="sub"`) | 71.80 | 60.28 | 60.44 | 60.11 |
+
+- `zscore_rx` từng seed (42 / 3407 / 1024 / 2024 / 0): 74.0 / 73.4 / 72.2 / 74.8 / 73.6. Val (cùng checkpoint)
+  75.36 ± 1.32, sát test. Best epoch TB 30.6, dừng ở ~40.6 epoch (WiFormer chạy đủ 100).
+- McNemar trên 500 mẫu test, seed 42 (b = chỉ bên trái đúng, c = chỉ bên phải đúng):
+
+  | So sánh | b | c | p |
+  |---|---|---|---|
+  | AMCS `minmax` vs AMCS `zscore_rx` | 122 | 6 | 3e-29 |
+  | AMCS `zscore_rx` vs WiFormer v5 | 76 | 65 | **0.40** |
+  | AMCS `minmax` vs WiFormer v5 | 135 | 8 | 7e-31 |
+
+- Recall theo lớp, seed 42 (AMCS minmax / AMCS zscore_rx / WiFormer v5), số mẫu test trong ngoặc:
+  lie_down (66) 89.4 / 57.6 / 53.0; fall (45) 100 / 66.7 / 73.3; walk (147) 100 / 93.2 / 97.3;
+  pickup (50) 100 / 66.0 / 42.0; run (121) 98.3 / 83.5 / 82.6; sit_down (40) 92.5 / 42.5 / 42.5;
+  stand_up (31) 93.5 / 45.2 / 32.3. Với `zscore_rx`, lie_down / sit_down / stand_up nhầm qua lại.
+- Nhãn thật của ba file predictions trùng nhau ở từng vị trí (thứ tự test SenseFi cố định).
+
 ### 9.2 SSHAR ESP, protocol v5 (`results/v2/`, 5 fold, seed 42, không lọc)
 
 Ba cách chuẩn hoá của AMCS-TCN (`zscore` = `zscore_sample`, mỗi subcarrier một std; `zscore_rx` = giống hệt
@@ -374,8 +405,18 @@ lý do thêm `zscore_sample`.
    theo người). Với zscore_sample val–test sát hơn (0–9 điểm); với zscore_rx vẫn lệch tới 11.5 điểm, best epoch
    rải 36–91.
 5. **Người khó**: 04, 10, 14 vẫn chỉ ~59–65% acc6 với `zscore_rx`.
-6. **Lọc không có lợi** trên UT-HAR; chưa đánh giá trên v5.
-7. Độ lệch chuẩn hiện là giữa các fold, một seed; chưa đo dao động do seed.
+6. **Trên UT-HAR, bỏ mức biên độ gây hại ~24 điểm** (97.36 → 73.60, mọi seed), ngược với SSHAR. `zscore_rx`
+   trừ trung bình theo thời gian của từng subcarrier, tức xoá luôn hình dạng tĩnh của kênh theo subcarrier,
+   vốn phản ánh tư thế / vị trí người. Lớp chuyển động tuần hoàn (walk, run) gần như không đổi; lớp tư thế
+   (lie_down, sit_down, stand_up, pickup, fall) tụt mạnh.
+   - SSHAR chia theo người: mức biên độ là đặc trưng riêng của người train → bỏ đi giúp khái quát (+21 điểm).
+   - UT-HAR split SenseFi (không tách người / môi trường): mức biên độ là tín hiệu tư thế hợp lệ → bỏ đi mất
+     thông tin chính (−24 điểm).
+   Chuẩn hoá vì vậy là lựa chọn phụ thuộc cách chia dữ liệu, không có lựa chọn tốt cho mọi trường hợp.
+7. **Kết quả thấp của WiFormer v5 trên UT-HAR (71.8) là do chuẩn hoá mặc định, không phải kiến trúc**: cùng
+   `zscore_rx`, AMCS-TCN đạt 74.0 (seed 42), không khác WiFormer (McNemar p = 0.40).
+8. **Lọc không có lợi** trên UT-HAR; chưa đánh giá trên v5.
+9. Độ lệch chuẩn SSHAR là giữa các fold, một seed; chưa đo dao động do seed.
 
 ## 11. Lưu ý khi viết báo cáo
 
@@ -384,6 +425,9 @@ lý do thêm `zscore_sample`.
   cùng protocol, cùng chuẩn hoá, cùng thứ tự mẫu test, McNemar p ≈ 8e-177.
 - `minmax` và `zscore_sample` đưa vào phần ablation chuẩn hoá (bỏ mức biên độ tuyệt đối giúp AMCS-TCN +18–21
   điểm). Các cách chuẩn hoá được thử sau khi đã xem test → báo đủ cả ba dòng, không chỉ dòng tốt nhất.
+- UT-HAR: báo cả hai ô chuẩn hoá cho AMCS-TCN (`minmax` 97.36, `zscore_rx` 73.60). So kiến trúc công bằng
+  với WiFormer cần ô ngược lại **WiFormer v5 giữ mức biên độ** (repo WiFormer: `--norm none`, loader min-max
+  theo từng mẫu), đặt cạnh AMCS `minmax`. Hiện chỉ có ô "cùng bỏ mức biên độ" (73.6 vs 71.8, p = 0.40).
 - Batch 32 (bài báo 64), split SenseFi (bài báo ngẫu nhiên 80/20), F1 macro (bài báo có thể weighted).
 
 ---
@@ -395,7 +439,8 @@ lý do thêm `zscore_sample`.
    `python summarize_folds.py --root <gốc chung> --variants amcs_tcn amcs_tcn_zscore amcs_tcn_zscore_rx full`.
 2. (Tuỳ chọn) Ablation lọc trên v5: `FILTERS = "lowpass hamming kalman"`, `NORMALIZE = "zscore_rx"` →
    variant `amcs_tcn_lowpass-hamming-kalman_zscore_rx` (cùng nền chuẩn hoá với WiFormer); ~9 giờ cho 5 fold.
-3. (Tuỳ chọn) UT-HAR với `--normalize none` và `zscore_sample` (5 seed) để có bảng chuẩn hoá đầy đủ.
+3. UT-HAR: AMCS `zscore_rx` 5 seed đã xong (mục 9.1b). Cần thêm phía WiFormer: v5 với `--norm none` trên
+   UT-HAR (ô "giữ mức biên độ"). (Tuỳ chọn) AMCS `--normalize none` / `zscore_sample` cho bảng đầy đủ.
 4. (Tuỳ chọn) Nhiều seed trên SSHAR: mỗi seed là một run riêng (`--seeds 3407` → hậu tố `_s3407`).
 5. `kaggle.txt` ghi `DATA_PATHS['sshar_esp']` không có `/room_02` ở cuối; người dùng đang dùng đường dẫn có
    `/room_02`. Cả hai đều chạy (tự tìm `esp/`). Chưa đổi vì người dùng chưa xác nhận "làm đi".
